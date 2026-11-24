@@ -700,10 +700,11 @@ class ReadAloudController(
         val firstLocalResult = java.util.concurrent.CountDownLatch(1)
         val firstLocalOkFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         val sectionFinished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val firstLocalFailed = java.util.concurrent.atomic.AtomicBoolean(false)
 
         if (firstThread && bridge != null && localSentences.isNotEmpty()) {
             Thread {
-                if (!readyNow && !bridge.awaitReady(15000)) { firstLocalResult.countDown(); return@Thread }
+                if (!readyNow && !bridge.awaitReady(15000)) { firstLocalFailed.set(true); firstLocalResult.countDown(); return@Thread }
                 for ((i, range) in localSentences.withIndex()) {
                     if (i == 1) firstLocalResult.countDown()
                     if (!isCurrent() || serverTookOver) { firstLocalResult.countDown(); return@Thread }
@@ -715,9 +716,15 @@ class ReadAloudController(
                     var sr = 0
                     bridge.synthesize(speakableForLocalTts(sentence)) { p, r -> pcm = p; sr = r; latch.countDown() }
                     // One bad sentence must never end local reading (the server may be down): skip it.
-                    if (!latch.await(4, java.util.concurrent.TimeUnit.SECONDS)) continue
+                    // Sentence 0 gets a longer timeout (cold engine). If it still fails, local must NOT carry on with
+                    // sentence 1: that would mark sentence 0 as "covered" and the server's copy of it would be dropped,
+                    // so reading would start from the second sentence. Bail out; the server reads from the top.
+                    val got = latch.await(if (i == 0) 12L else 4L, java.util.concurrent.TimeUnit.SECONDS)
                     val audio = pcm
-                    if (audio == null || sr <= 0 || audio.isEmpty()) continue
+                    if (!got || audio == null || sr <= 0 || audio.isEmpty()) {
+                        if (i == 0) { firstLocalFailed.set(true); firstLocalResult.countDown(); return@Thread }
+                        continue
+                    }
                     synchronized(feedLock) {
                         if (!isCurrent() || serverTookOver) { firstLocalResult.countDown(); return@Thread }
                         localSpoken.add(sentence)
@@ -752,7 +759,7 @@ class ReadAloudController(
         fun startRescue(why: String) {
             if (doneReceived || !isCurrent()) return
             notifyFallback(why)
-            if (firstThread && !serverTookOver && localSentences.isNotEmpty()) return // the first local thread still covers it
+            if (firstThread && !firstLocalFailed.get() && !serverTookOver && localSentences.isNotEmpty()) return // the first local thread still covers it
             if (!rescueStarted.compareAndSet(false, true)) return
             Log.w("ReadAloudController", "server stream failed ($why): on-device TTS takes over")
             Thread {
