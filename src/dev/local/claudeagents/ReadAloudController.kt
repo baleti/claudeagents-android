@@ -694,15 +694,19 @@ class ReadAloudController(
         // first; if it is still warming up the server gets the whole text
         // (and any of its sentences local already covered are dropped).
         val readyNow = firstThread && bridge?.isReady() == true
-        val wsOffset = if (readyNow) (localSentences.firstOrNull()?.last?.plus(1) ?: 0) else 0
-        serverCursor = wsOffset
+        // The server only skips sentence 0 once local has ACTUALLY produced audio for it (decided in onOpen);
+        // if local synth fails/times out the server gets the whole text, so the first sentence is never lost.
+        var wsOffset = 0
+        val firstLocalResult = java.util.concurrent.CountDownLatch(1)
+        val firstLocalOkFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         val sectionFinished = java.util.concurrent.atomic.AtomicBoolean(false)
 
         if (firstThread && bridge != null && localSentences.isNotEmpty()) {
             Thread {
-                if (!readyNow && !bridge.awaitReady(15000)) return@Thread
+                if (!readyNow && !bridge.awaitReady(15000)) { firstLocalResult.countDown(); return@Thread }
                 for ((i, range) in localSentences.withIndex()) {
-                    if (!isCurrent() || serverTookOver) return@Thread
+                    if (i == 1) firstLocalResult.countDown()
+                    if (!isCurrent() || serverTookOver) { firstLocalResult.countDown(); return@Thread }
                     while (i > 0 && isCurrent() && !serverTookOver && svc.bufferedAheadMs() > (if (serverGotAny) 1500L else 8_000L)) Thread.sleep(100)
                     if (!isCurrent() || serverTookOver) return@Thread
                     val sentence = text.substring(range)
@@ -715,12 +719,14 @@ class ReadAloudController(
                     val audio = pcm
                     if (audio == null || sr <= 0 || audio.isEmpty()) continue
                     synchronized(feedLock) {
-                        if (!isCurrent() || serverTookOver) return@Thread
+                        if (!isCurrent() || serverTookOver) { firstLocalResult.countDown(); return@Thread }
                         localSpoken.add(sentence)
                         enqueueTagged(svc, idx, sentence, estimateWordTimings(sentence, audio.size.toLong() / 2 * 1000 / sr), audio, sr)
                         localEnd = range.last + 1
+                        if (i == 0) firstLocalOkFlag.set(true)
                     }
                 }
+                firstLocalResult.countDown()
                 // Local covered the whole section (server dead or hopelessly slow).
                 val finish = synchronized(feedLock) { isCurrent() && !serverTookOver && sectionFinished.compareAndSet(false, true) }
                 if (finish) {
@@ -844,6 +850,13 @@ class ReadAloudController(
                 private var pendingMeta: JSONObject? = null
 
                 override fun onOpen() {
+                    if (readyNow) {
+                        firstLocalResult.await(12, java.util.concurrent.TimeUnit.SECONDS)
+                        synchronized(feedLock) {
+                            wsOffset = if (firstLocalOkFlag.get()) (localSentences.firstOrNull()?.last?.plus(1) ?: 0) else 0
+                            serverCursor = wsOffset
+                        }
+                    }
                     client.sendText(JSONObject().apply {
                         put("text", text.substring(wsOffset).trimStart())
                         put("engine", TtsSettings.getTtsEngine(context))
