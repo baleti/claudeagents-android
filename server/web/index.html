@@ -325,7 +325,7 @@ function addMsgs(ms){
  if($("empty"))$("empty").remove();
  if(ms.length&&$("pend"))$("pend").remove();
  ms.forEach(m=>{if(m.line>last){added=true;const b=bubble(m);
-  if(m.role=="user"){const nz=v=>String(v||"").replace(/\s+/g,"").toLowerCase();const n=nz(m.text);const q=[...box.querySelectorAll(".sending")].find(x=>{const t=nz(x.dataset.t);return t==n||(t.length>=20&&n.length>=20&&(n.startsWith(t.slice(0,40))||t.startsWith(n.slice(0,40))))});if(q)q.remove()}   // my own follow-up has landed in the transcript
+  if(m.role=="user"){const nz=v=>String(v||"").replace(/\s+/g,"").toLowerCase();const n=nz(m.text);const q=[...box.querySelectorAll(".sending")].find(x=>{const t=nz(x.dataset.t);return t==n||(t.length>=20&&n.length>=20&&(n.startsWith(t.slice(0,40))||t.startsWith(n.slice(0,40))))});if(q)q.remove();else{const ts=m.ts?Date.parse(m.ts):Date.now();const o=[...box.querySelectorAll(".sending")].find(x=>ts>=(+x.dataset.at||0)-6e4);if(o)o.remove()}}   // my own follow-up has landed in the transcript
   const sp=box.querySelector(".sending");
   // a date line whenever the day changes (and before the first message); hovering a message shows its exact date and time
   let dv=null;const dk=m.ts?new Date(m.ts).toDateString():"";
@@ -385,7 +385,7 @@ async function send(){
  const mid=()=>crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random();
  let pb=null;
  if(!batch.length&&t){   // show it at once, even while Claude is mid-turn; replaced by the real bubble when the transcript catches up
-  pb=document.createElement("div");pb.className="b me sending";pb.dataset.t=t;pb.style.opacity=".6";pb.textContent=t;
+  pb=document.createElement("div");pb.className="b me sending";pb.dataset.t=t;pb.dataset.at=Date.now();pb.style.opacity=".6";pb.textContent=t;
   const box=$("msgs");box.appendChild(pb);box.scrollTop=box.scrollHeight}
  try{
   if(batch.length){
