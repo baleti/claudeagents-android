@@ -392,10 +392,29 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
         )
         cur.use {
             while (it.moveToNext()) {
-                out.add(MessageRow(it.getInt(0), it.getString(1), it.getString(2) ?: "", it.getString(3), it.getString(4)))
+                val role = it.getString(1)
+                val raw = it.getString(2) ?: ""
+                // Rows cached before the daemon unwrapped pastes still carry the tags, which
+                // also stops reconcileDeliveredOutbox ever matching their outbox row.
+                val text = if (role == "user") unwrapPasted(raw) else raw
+                out.add(MessageRow(it.getInt(0), role, text, it.getString(3), it.getString(4)))
             }
         }
         return out
+    }
+
+    private val pasteRe = Regex(
+        "<pasted_content id=\"([0-9a-f]+)\">\\n?(.*?)\\n?</pasted_content id=\"\\1\">",
+        RegexOption.DOT_MATCHES_ALL
+    )
+    private val clientNoteRe = Regex(
+        "^\\s*\\[client: .*?No reply to this note is needed\\.\\]\\s*", RegexOption.DOT_MATCHES_ALL
+    )
+
+    private fun unwrapPasted(text: String): String {
+        if (!text.contains("<pasted_content")) return text
+        val unwrapped = pasteRe.replace(text) { it.groupValues[2] }.trim()
+        return clientNoteRe.replaceFirst(unwrapped, "")
     }
 
     // Local, immediate age bump for a conversation the user just sent to, so

@@ -2261,6 +2261,17 @@ SYNTHETIC_USER_TAGS = (
 )
 
 
+# Claude Code records a long/multi-line paste (which is how tmux send-keys delivers a client's message) wrapped in
+# <pasted_content id="..."> tags. Left in, the chat shows the raw tags and the client's exact-text match never retires
+# its optimistic outbox bubble, so the message appears twice.
+_PASTE_RE = re.compile(r'<pasted_content id="([0-9a-f]+)">\n?(.*?)\n?</pasted_content id="\1">', re.S)
+
+
+def unwrap_pasted(text):
+    out, n = _PASTE_RE.subn(lambda m: m.group(2), text)
+    return out.strip() if n else text
+
+
 def parse_transcript_line(line, line_no):
     try:
         d = json.loads(line)
@@ -2276,6 +2287,8 @@ def parse_transcript_line(line, line_no):
             p = a.get("prompt")
             if isinstance(p, list):
                 p = summarize_content_blocks(p)
+            if isinstance(p, str):
+                p = _CLIENT_NOTE_RE.sub("", unwrap_pasted(p), count=1)
             if isinstance(p, str) and p.strip() and not p.lstrip().startswith("<"):
                 return {"line": line_no, "role": "user", "text": p, "ts": a.get("timestamp") or d.get("timestamp"),
                         "uuid": d.get("uuid")}
@@ -2326,7 +2339,7 @@ def parse_transcript_line(line, line_no):
                 role = "tool_result"
     text = summarize_content_blocks(content)
     if role == "user":
-        text = _CLIENT_NOTE_RE.sub("", text, count=1)
+        text = _CLIENT_NOTE_RE.sub("", unwrap_pasted(text), count=1)
     if not text.strip():
         return None
     result = {
