@@ -125,26 +125,21 @@ object InlineImages {
         return scroller
     }
 
-    /** Fullscreen sideways pager over [urls], starting at [start]. Tap closes; Back closes. */
+    /**
+     * Fullscreen sideways pager over [urls], starting at [start]. Swipe pages, pinch zooms, tap closes (when zoomed in,
+     * tap first returns to fit); Back closes.
+     */
     fun openViewer(context: Context, urls: List<String>, start: Int) {
         val dlg = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val dm = context.resources.displayMetrics
-        val pageW = dm.widthPixels
         val root = FrameLayout(context)
         root.setBackgroundColor(Color.BLACK)
-        val pager = PagerScrollView(context, pageW)
-        pager.isHorizontalScrollBarEnabled = false
-        val row = LinearLayout(context)
-        row.orientation = LinearLayout.HORIZONTAL
+        val pager = ZoomPagerView(context, start)
         urls.forEach { u ->
             val iv = ImageView(context)
             iv.scaleType = ImageView.ScaleType.FIT_CENTER
-            iv.layoutParams = LinearLayout.LayoutParams(pageW, ViewGroup.LayoutParams.MATCH_PARENT)
-            iv.setOnClickListener { dlg.dismiss() }
+            pager.addView(iv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             bind(iv, u, 2400)
-            row.addView(iv)
         }
-        pager.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(pager, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val counter = TextView(context)
         counter.setTextColor(Color.WHITE)
@@ -154,10 +149,10 @@ object InlineImages {
         root.addView(counter, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         val update = { i: Int -> counter.text = if (urls.size > 1) "${i + 1} / ${urls.size}" else "" }
         pager.onPage = update
+        pager.onClose = { dlg.dismiss() }
         update(start)
         dlg.setContentView(root)
         dlg.show()
-        pager.post { pager.scrollTo(start * pageW, 0) }
     }
 }
 
@@ -183,33 +178,4 @@ class CarouselScrollView(context: Context) : HorizontalScrollView(context) {
         }
         return super.onTouchEvent(ev)
     }
-}
-
-/** Fullscreen pager: horizontal scroll that snaps to whole pages of width [pageW]. */
-class PagerScrollView(context: Context, private val pageW: Int) : HorizontalScrollView(context) {
-    var onPage: ((Int) -> Unit)? = null
-    private var startPage = 0
-
-    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
-        super.onScrollChanged(l, t, oldl, oldt)
-        onPage?.invoke((l.toFloat() / pageW).roundToInt())
-    }
-
-    override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) startPage = (scrollX.toFloat() / pageW).roundToInt()
-        val r = super.onTouchEvent(ev)
-        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-            val frac = scrollX.toFloat() / pageW
-            // a short fling past a third of a page moves one page, otherwise snap back
-            val target = when {
-                frac - startPage > 0.2f -> startPage + 1
-                frac - startPage < -0.2f -> startPage - 1
-                else -> startPage
-            }.coerceIn(0, (getChildAt(0).width / pageW - 1).coerceAtLeast(0))
-            post { smoothScrollTo(target * pageW, 0) }
-        }
-        return r
-    }
-
-    override fun fling(velocityX: Int) { /* snapping handled in onTouchEvent */ }
 }
