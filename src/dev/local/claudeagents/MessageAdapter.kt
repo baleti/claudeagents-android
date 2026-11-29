@@ -102,9 +102,11 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
         return built
     }
 
-    private fun buildSpeechLayout(m: ChatDisplayRow): SpeechLayout =
-        if (m.role == "user") SpeechLayout(m.text, listOf(SpeechPart(0, m.text.length, MdSegment.Text(SpannableStringBuilder(m.text)))))
-        else Markdown.speechLayout(m.text, dimColor = Theme.muted)
+    private fun buildSpeechLayout(m: ChatDisplayRow): SpeechLayout {
+        val text = InlineImages.extract(m.text).first
+        return if (m.role == "user") SpeechLayout(text, listOf(SpeechPart(0, text.length, MdSegment.Text(SpannableStringBuilder(text)))))
+        else Markdown.speechLayout(text, dimColor = Theme.muted)
+    }
 
     private fun renderRowHighlight(lv: ListView, rowId: String?, sentence: IntRange?, word: IntRange?) {
         if (rowId == null) return
@@ -373,6 +375,8 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
                 itemContainer.orientation = LinearLayout.VERTICAL
                 if (idx > 0) itemContainer.setPadding(0, dp(6), 0, 0)
                 itemContainer.addView(buildItemHeadlineRow(item, expanded, maxWidth))
+                val itemImgs = InlineImages.extract(if (item.isStandaloneResult) item.callText else (item.resultText ?: "")).second
+                if (itemImgs.isNotEmpty()) itemContainer.addView(InlineImages.build(context, itemImgs, maxWidth))
                 // Only the paired *result* is genuinely separate content
                 // from what the headline row already shows -- expanding
                 // that row itself now reveals the full call (or, for a
@@ -381,7 +385,7 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
                 // twice: once truncated as the headline, once again in
                 // full right below it).
                 if (expanded && !item.isStandaloneResult && item.resultText != null) {
-                    val tv = plainTextView(renderResultText(item.resultText), maxWidth)
+                    val tv = plainTextView(renderResultText(InlineImages.placeholder(item.resultText)), maxWidth)
                     tv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
                     tv.textSize = 12f
                     tv.setTextColor(Theme.onSurfaceVariant)
@@ -412,6 +416,8 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
                     is MdSegment.Table -> holder.body.addView(buildTableView(seg))
                 }
             }
+            val imgs = InlineImages.extract(m.text).second
+            if (imgs.isNotEmpty()) holder.body.addView(InlineImages.build(context, imgs, maxWidth))
         }
 
         // Single tap opens Copy/Read-aloud; long-press (or double-tap) on a
@@ -513,7 +519,7 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
     private fun headlineFor(item: ToolCallItem): CharSequence {
         val headline = when {
             item.isStandaloneResult ->
-                "[result] " + (item.callText.lineSequence().firstOrNull() ?: "")
+                "[result] " + (InlineImages.placeholder(item.callText).lineSequence().firstOrNull() ?: "")
             item.callText.startsWith("→ Bash") -> {
                 val cmdLine = item.callText.lineSequence().drop(2).firstOrNull { it.isNotBlank() }?.trim()
                 if (cmdLine != null) "→ Bash: $cmdLine" else "→ Bash"
@@ -545,7 +551,7 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
             label.textSize = 12f
             label.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
             label.setTextColor(Theme.onSurfaceVariant)
-            label.text = if (item.isStandaloneResult) renderResultText(item.callText) else fullCallText(item.callText)
+            label.text = if (item.isStandaloneResult) renderResultText(InlineImages.placeholder(item.callText)) else fullCallText(item.callText)
         } else {
             label.maxLines = 1
             label.ellipsize = TextUtils.TruncateAt.END

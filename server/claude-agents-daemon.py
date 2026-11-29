@@ -896,7 +896,67 @@ def dismiss_question(pane_target):
 
 
 
-def deliver_text_to_conversation(session_id, text, msg_id, ip, log_prefix="send"):
+# A message that is only an exit command closes the session; it must never auto-resume a closed one.
+_EXIT_WORDS = {"exit", "quit", "/exit", "/quit"}
+# One file per deliberately closed session (mtime = when); also written by ~/bin/exit-session.
+EXITED_DIR = HOME / ".cache" / "claude-agents" / "exited"
+
+
+def mark_exited(session_id):
+    try:
+        EXITED_DIR.mkdir(parents=True, exist_ok=True)
+        (EXITED_DIR / session_id).touch()
+    except OSError as e:
+        log(f"mark_exited({session_id}) failed: {e}")
+
+
+def exited_at(session_id):
+    try:
+        return (EXITED_DIR / session_id).stat().st_mtime
+    except OSError:
+        return None
+
+
+CLIENT_NOTES_FILE = CONFIG_DIR / "client-notes.json"
+_CLIENT_NOTE_RE = re.compile(r"\A\s*\[client: .*?No reply to this note is needed\.\]\s*", re.S)
+_CLIENT_NOTES = {
+    "android-app": "Claude Agents Android app. It renders markdown images inline (animated GIFs play). To show an image write "
+                   "![alt](/absolute/path/to/file.png) on its own line, a local file under the home dir or /tmp; several in a row "
+                   "become a swipeable carousel that opens fullscreen on tap. Screenshots you Read are shown to the user too. "
+                   "No reply to this note is needed.",
+    "web": "Claude Agents web app. It renders markdown images inline (animated GIFs play). To show an image write "
+           "![alt](/absolute/path/to/file.png) on its own line, a local file under the home dir or /tmp; several in a row "
+           "become a horizontal carousel that opens in a fullscreen viewer on click. Screenshots you Read are shown to the user too. "
+           "No reply to this note is needed.",
+}
+
+
+def client_note(client):
+    n = _CLIENT_NOTES.get(client or "")
+    return f"[client: {n}]" if n else ""
+
+
+def with_client_note(session_id, text, client, force=False):
+    """Prefix `text` with a one-line description of the client's display capabilities, once per (session, client)
+    (always for a freshly spawned session). Slash commands are left untouched. Hidden again by parse_transcript_line."""
+    note = client_note(client)
+    if not note or text.lstrip().startswith("/"):
+        return text
+    try:
+        seen = json.loads(CLIENT_NOTES_FILE.read_text())
+    except Exception:
+        seen = {}
+    if not force and seen.get(session_id) == client:
+        return text
+    seen[session_id] = client
+    try:
+        CLIENT_NOTES_FILE.write_text(json.dumps(seen))
+    except Exception:
+        pass
+    return f"{note}\n{text}"
+
+
+def deliver_text_to_conversation(session_id, text, msg_id, ip, log_prefix="send", client=None):
     """Shared by /send and /attachments: deliver `text` into the
     conversation's live tmux pane if one exists, else durably queue it --
     same idempotency (msg_id replay, see record_send_result/
@@ -915,6 +975,16 @@ def deliver_text_to_conversation(session_id, text, msg_id, ip, log_prefix="send"
     if pend is not None:
         pend.wait(60)   # session still booting (background spawn): hold the message until the TUI is ready
 
+    if text.strip().lower() in _EXIT_WORDS:
+        ok, err = exit_session(session_id)   # no live pane: succeeds without starting anything
+        log(f"{log_prefix}: exit command for {session_id} from {ip}: {'ok' if ok else err}")
+        result = {"delivered": ok, "exited": ok}
+        if ok:
+            record_send_result(msg_id, session_id, result)
+        return result
+
+    if client and log_prefix != "upload":
+        text = with_client_note(session_id, text, client)
     live = get_live_sessions().get(session_id)
     if live:
         ok = send_to_pane(live["pane"], text)
@@ -1028,6 +1098,118 @@ def prune_old_uploads():
         attachment_id = meta_path.stem
         (UPLOADS_DIR / attachment_id).unlink(missing_ok=True)
         meta_path.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Inline images in the chat. The transcript carries images as base64 blocks (pasted screenshots, a Read of a png) and
+# Claude can also mention a local file. Both become a markdown image whose src is a daemon URL, so every client (web,
+# Android) renders them with one rule: `![alt](/api/v1/media/<key>)` for a transcript image block, and
+# `![alt](/api/v1/img?p=<abs path>)` for a local file. GIFs are served as-is (animated).
+# ---------------------------------------------------------------------------
+MEDIA_DIR = CONFIG_DIR / "media"
+MEDIA_RETENTION_SEC = 30 * 86400
+_MEDIA_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp"}
+_MEDIA_MIME = {v: k for k, v in _MEDIA_EXT.items()}
+_IMG_PATH_EXTS = {"png", "jpg", "jpeg", "gif", "webp"}
+_MD_IMG_RE = re.compile(r"!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^)\s]+)(?:\s+\"[^\"\n]*\")?\s*\)")
+_BARE_IMG_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?`?(/[^\s`]+\.(?:png|jpe?g|gif|webp))`?[ \t]*$", re.I | re.M)
+
+
+def store_media_b64(b64, claimed_mime=None):
+    """Decode a transcript image block once into MEDIA_DIR, keyed by a hash of the base64 text. Returns the URL or None."""
+    try:
+        key = __import__("hashlib").sha256(b64.encode("ascii", "ignore")).hexdigest()[:32]
+        for ext in _MEDIA_MIME:
+            if (MEDIA_DIR / f"{key}.{ext}").is_file():
+                return f"/api/v1/media/{key}"
+        data = base64.b64decode(b64, validate=False)
+        mime = sniff_image_mime(data) or (claimed_mime if claimed_mime in _MEDIA_EXT else None)
+        if not mime:
+            return None
+        MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = MEDIA_DIR / f"{key}.tmp"
+        tmp.write_bytes(data)
+        tmp.rename(MEDIA_DIR / f"{key}.{_MEDIA_EXT[mime]}")
+        return f"/api/v1/media/{key}"
+    except Exception:
+        return None
+
+
+def image_block_markdown(block):
+    src = block.get("source") or {}
+    if src.get("type") == "base64" and isinstance(src.get("data"), str):
+        url = store_media_b64(src["data"], src.get("media_type"))
+        if url:
+            return f"![image]({url})"
+    elif src.get("type") == "url" and isinstance(src.get("url"), str) and src["url"].startswith("https://"):
+        return f"![image]({src['url']})"
+    return "[image]"
+
+
+def local_image_allowed(path_str):
+    """Resolved Path if this is a servable local image (absolute, image extension, under $HOME or /tmp, no hidden
+    path component, real image bytes, <= MAX_UPLOAD_BYTES), else None."""
+    try:
+        if not path_str.startswith("/") or "\x00" in path_str:
+            return None
+        p = Path(path_str).resolve()
+        if p.suffix.lower().lstrip(".") not in _IMG_PATH_EXTS or not p.is_file():
+            return None
+        home = Path.home().resolve()
+        parts = None
+        if p == home or home in p.parents:
+            parts = p.relative_to(home).parts
+        elif Path("/tmp") in p.parents:
+            parts = p.relative_to("/tmp").parts
+        if parts is None or any(x.startswith(".") for x in parts):
+            return None
+        if p.stat().st_size > MAX_UPLOAD_BYTES:
+            return None
+        with open(p, "rb") as f:
+            if not sniff_image_mime(f.read(16)):
+                return None
+        return p
+    except Exception:
+        return None
+
+
+def embed_local_images(text):
+    """Turn markdown images / bare image-path lines that point at real local files into daemon-served images."""
+    if "/" not in text or ("![" not in text and "." not in text):
+        return text
+
+    def md_sub(m):
+        alt, src = m.group(1), m.group(2).strip("<>")
+        if src.startswith(("/api/v1/", "https://")):
+            return m.group(0)
+        if src.startswith("file://"):
+            src = urllib.parse.unquote(src[7:])
+        if local_image_allowed(src):
+            return f"![{alt}](/api/v1/img?p={urllib.parse.quote(src, safe='/')})"
+        return m.group(0)
+
+    def bare_sub(m):
+        if local_image_allowed(m.group(1)):
+            return m.group(0) + f"\n![{Path(m.group(1)).name}](/api/v1/img?p={urllib.parse.quote(m.group(1), safe='/')})"
+        return m.group(0)
+
+    # fenced code is left alone
+    parts = text.split("```")
+    for i in range(0, len(parts), 2):
+        parts[i] = _BARE_IMG_LINE_RE.sub(bare_sub, _MD_IMG_RE.sub(md_sub, parts[i]))
+    return "```".join(parts)
+
+
+def prune_old_media():
+    if not MEDIA_DIR.is_dir():
+        return
+    now = time.time()
+    for f in MEDIA_DIR.iterdir():
+        try:
+            if now - f.stat().st_mtime > MEDIA_RETENTION_SEC:
+                f.unlink()
+        except OSError:
+            pass
 
 
 SPAWN_SESSION_PREFIX = "rss-agent"
@@ -1409,10 +1591,12 @@ def exit_session(session_id):
     Returns (ok, error)."""
     live = get_live_sessions().get(session_id)
     if not live:
+        mark_exited(session_id)
         return True, None   # already exited: nothing to do, caller still closes its window
     pane = live["pane"]
     if not send_to_pane(pane, "/exit"):
         return False, "failed to send /exit"
+    mark_exited(session_id)
     threading.Thread(target=_close_shell_after_exit, args=(session_id, pane), daemon=True, name="ExitSession").start()
     return True, None
 
@@ -1422,7 +1606,8 @@ def _close_shell_after_exit(session_id, pane):
         try:
             r = subprocess.run(["tmux", "display-message", "-p", "-t", pane, "#{pane_current_command}"],
                                capture_output=True, text=True, timeout=5)
-            return r.stdout.strip() if r.returncode == 0 else None   # None: pane gone
+            # a missing pane still returns 0, with empty output
+            return (r.stdout.strip() or None) if r.returncode == 0 else None   # None: pane gone
         except Exception:
             return None
 
@@ -1953,6 +2138,7 @@ def live_scan_loop():
             # ~hourly is plenty (720 * 5s), no need for this on every tick.
             if tick % 720 == 0:
                 prune_old_uploads()
+                prune_old_media()
         except Exception as e:
             log(f"live_scan_loop error: {e}")
         tick += 1
@@ -2031,7 +2217,9 @@ def summarize_content_blocks(content):
             continue
         t = block.get("type")
         if t == "text":
-            parts.append(block.get("text", ""))
+            parts.append(embed_local_images(block.get("text", "")) if block.get("text") else "")
+        elif t == "image":
+            parts.append(image_block_markdown(block))
         elif t == "tool_use":
             parts.append(summarize_tool_use(block.get("name", "?"), block.get("input", {})))
         elif t == "tool_result":
@@ -2052,7 +2240,7 @@ def summarize_content_blocks(content):
                         # silently vanishing from the app (empty summary ->
                         # parse_transcript_line drops the line entirely),
                         # which is exactly what read as "skipping messages".
-                        parts.append("[image]")
+                        parts.append(image_block_markdown(cc))
                     elif ct == "tool_reference":
                         parts.append(f"[{cc.get('tool_name', 'tool')} reference]")
         # "thinking" blocks intentionally omitted (bandwidth + noise)
@@ -2137,6 +2325,8 @@ def parse_transcript_line(line, line_no):
             if stripped.startswith("<") and stripped[1:].split(">", 1)[0].split(" ", 1)[0] in SYNTHETIC_USER_TAGS:
                 role = "tool_result"
     text = summarize_content_blocks(content)
+    if role == "user":
+        text = _CLIENT_NOTE_RE.sub("", text, count=1)
     if not text.strip():
         return None
     result = {
@@ -2367,6 +2557,7 @@ def list_conversations(account_filter=None):
                     meta["account"] = live_info["dir_key"]
             else:
                 meta["live"] = None
+                meta["exited_at"] = exited_at(meta["id"])
             if account_filter and meta["account"] != account_filter:
                 continue
             out.append(meta)
@@ -2518,6 +2709,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _client(self):
+        c = (self.headers.get("X-Client-Caps") or "").strip().lower()
+        return c if c in _CLIENT_NOTES else None
+
+    def _send_image(self, f, mime):
+        try:
+            body = f.read_bytes()
+        except OSError:
+            return self._reject(404, "not found")
+        mime = sniff_image_mime(body) or mime
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _ok(self, obj, code=200):
         body = json.dumps(obj).encode()
         self.send_response(code)
@@ -2658,6 +2867,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/conversations":
             account = (qs.get("account") or [None])[0]
             return self._ok(list_conversations(account))
+
+        m = re.match(r"^/api/v1/media/([0-9a-f]{32})$", path)
+        if m:
+            for ext, mime in _MEDIA_MIME.items():
+                f = MEDIA_DIR / f"{m.group(1)}.{ext}"
+                if f.is_file():
+                    return self._send_image(f, mime)
+            return self._reject(404, "not found")
+
+        if path == "/api/v1/img":
+            f = local_image_allowed((qs.get("p") or [""])[0])
+            if not f:
+                return self._reject(404, "not found")
+            return self._send_image(f, _MEDIA_MIME.get(f.suffix.lower().lstrip(".").replace("jpeg", "jpg"), "image/png"))
 
         m = re.match(r"^/api/v1/attachments/([0-9a-f]{32})$", path)
         if m:
@@ -2811,7 +3034,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._reject(400, "bad text")
             text = text.strip()[:20000]
 
-            session_id, err = spawn_session(account, text, background=bool(body.get("async")))
+            session_id, err = spawn_session(account, with_client_note("new", text, self._client(), force=True) if text else text, background=bool(body.get("async")))
             if err:
                 log(f"spawn: failed for {ip}: {err}")
                 return self._reject(500, err)
@@ -2972,7 +3195,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # Already running again by the time this request landed --
                 # deliver like a normal /send instead of resuming a second
                 # process against the same session id.
-                result = deliver_text_to_conversation(session_id, text, msg_id, ip, log_prefix="resume")
+                result = deliver_text_to_conversation(session_id, text, msg_id, ip, log_prefix="resume", client=self._client())
                 return self._ok(result)
 
             new_session_id, err = resume_session(session_id, text)
@@ -3002,7 +3225,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not (isinstance(msg_id, str) and msg_id):
                 msg_id = None
                 log(f"send: no id from {ip} (older client build) -- can't dedupe a retry of this one")
-            result = deliver_text_to_conversation(session_id, text, msg_id, ip)
+            result = deliver_text_to_conversation(session_id, text, msg_id, ip, client=self._client())
             return self._ok(result)
 
         m = re.match(r"^/api/v1/conversations/([0-9a-fA-F-]{36})/attachments$", path)

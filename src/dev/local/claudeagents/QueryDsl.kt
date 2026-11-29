@@ -458,8 +458,10 @@ object QueryDsl {
         for (term in pendingFtsTerms(query)) {
             if (!ftsInFlight.add(term)) continue
             Thread {
-                val ids = try { RelayClient(activity).fts(term).keys } catch (e: Exception) { null }
+                var err: String? = null
+                val ids = try { RelayClient(activity).fts(term).keys } catch (e: Exception) { err = e.toString(); android.util.Log.e("ClaudeAgentsFts", "fts $term failed", e); null }
                 if (ids != null) ftsHits[term] = ids   // a failed fetch is left unset so the next keystroke retries
+                if (err != null) activity.runOnUiThread { android.widget.Toast.makeText(activity, "/fts failed: $err", android.widget.Toast.LENGTH_LONG).show() }
                 ftsInFlight.remove(term)
                 activity.runOnUiThread { onDone() }
             }.apply { isDaemon = true; name = "QueryDslFts"; start() }

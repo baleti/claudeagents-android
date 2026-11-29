@@ -56,6 +56,12 @@ button:hover{background:var(--sel)}
 .b.me{cursor:pointer}.b.me.folded{opacity:.75}.b.me.folded::after{content:"▸ " attr(data-hid) " hidden";display:block;font-size:11px;color:var(--mut);margin-top:2px}
 .b.err{align-self:center;background:var(--err);border-radius:12px;padding:6px 14px}
 .ts{display:none}
+.tx figure.gi{margin:.5em 0}.tx figure.gi img,.car img{max-width:100%;max-height:360px;border-radius:10px;cursor:zoom-in;display:block;background:var(--code)}
+.car{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin:.6em 0;padding-bottom:6px}.car figure.gi{margin:0;flex:0 0 auto;scroll-snap-align:start}.car img{height:200px;max-width:none;width:auto}
+#lb{position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.92);display:none;flex-direction:column}#lb.on{display:flex}
+#lbs{flex:1;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}#lbs::-webkit-scrollbar{display:none}
+#lbs div{flex:0 0 100%;scroll-snap-align:center;display:flex;align-items:center;justify-content:center;padding:12px}#lbs img{max-width:100%;max-height:100%;object-fit:contain}
+#lbn{position:absolute;top:10px;left:14px;color:#fff;font:13px sans-serif}#lbx{position:absolute;top:6px;right:12px;color:#fff;font:28px sans-serif;cursor:pointer;background:none;border:0}
 .tx p{margin:0 0 .85em}.tx p:last-child{margin:0}
 .tx pre{background:var(--code);border:1px solid var(--line);padding:12px 14px;border-radius:12px;overflow-x:auto;font:13px/1.5 "Roboto Mono",ui-monospace,Consolas,monospace;margin:.6em 0}
 .tx code{font:.875em "Roboto Mono",ui-monospace,Consolas,monospace;background:var(--code);padding:2px 6px;border-radius:6px}.tx pre code{background:none;padding:0;font-size:inherit}
@@ -111,12 +117,12 @@ dialog select,dialog textarea{background:var(--inp);color:var(--txt);border:1px 
  <div id="nAcc"></div>
  <textarea id="nTxt" rows="4" placeholder="First message (optional)" style="width:100%;padding:8px;border-radius:8px"></textarea>
  <button id="nGo" style="background:var(--acc);color:#fff;margin-top:8px;width:100%">Start</button></div></dialog>
-<div id="xp"><div class="q">Exit this session?<small>Runs /exit and closes the shell window. Resume it later from the archive.</small></div><div class="bt"><button id="xpGo">Exit</button><button id="xpNo">Cancel</button></div></div><div id="mm"></div><div id="cp"></div><div id="hp"></div>
+<div id="xp"><div class="q">Exit this session?<small>Runs /exit and closes the shell window. Resume it later from the archive.</small></div><div class="bt"><button id="xpGo">Exit</button><button id="xpNo">Cancel</button></div></div><div id="lb"><span id="lbn"></span><button id="lbx">×</button><div id="lbs"></div></div><div id="mm"></div><div id="cp"></div><div id="hp"></div>
 <div id="toast"></div>
 <script src="/dsl.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-const H={"X-Requested-With":"claude-agents-web"};
+const H={"X-Requested-With":"claude-agents-web","X-Client-Caps":"web"};
 let convs=[],cur=null,last=0,polling=0,accounts=[];
 const COL=["#d97757","#6b8afd","#2fb67c","#b05ad6","#e0a030","#e5484d","#3aa0c8","#1f9d8f"];
 const colOf=a=>COL[Math.max(0,["claude","claude2","claude3","claude4","claude5","claude6","claude7","claude-ksr"].indexOf(a))%8];
@@ -140,12 +146,15 @@ function md(t){
   const ls=x.split("\n"),out=[];let para=[];
   const flush=()=>{if(para.join("").trim())out.push("<p>"+inl(para.join("\n")).replace(/\n/g,"<br>")+"</p>");para=[]};
   for(let i=0;i<ls.length;i++){
+   const gm=/^\s*!\[([^\]]*)\]\((\/api\/v1\/[^)\s]+|https:\/\/[^)\s]+)\)\s*$/.exec(ls[i]);
+   if(gm){flush();out.push(`<figure class="gi"><img loading="lazy" src="${gm[2]}" alt="${gm[1].replace(/"/g,"")}"></figure>`);continue}
    if(isRow(ls[i])&&i+1<ls.length&&isSep(ls[i+1])){let j=i+2;while(j<ls.length&&isRow(ls[j]))j++;flush();out.push(table(ls.slice(i,j)));i=j-1}
    else para.push(ls[i])}
   flush();return out.join("")};
  return parts.map((p,i)=>{
   if(i%2){const nl=p.indexOf("\n");return "<pre><code>"+esc(nl>=0&&nl<20&&!/\s/.test(p.slice(0,nl))?p.slice(nl+1):p)+"</code></pre>"}
-  return esc(p).split(/\n{2,}/).map(block).join("")}).join("")}
+  return esc(p).split(/\n{2,}/).map(block).join("")}).join("")
+  .replace(/(?:<figure class="gi">.*?<\/figure>){2,}/g,r=>'<div class="car">'+r+"</div>")}
 const hm=ts=>ts?new Date(ts).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"";
 function ago(e){const d=Date.now()/1000-e;if(d<60)return"now";if(d<3600)return Math.floor(d/60)+"m";if(d<86400)return Math.floor(d/3600)+"h";return Math.floor(d/86400)+"d"}
 /* ---- search box: the shared picker query DSL, the same engine (/dsl.js = ~/.config/quickshell/lib/dsl.js) and grammar as the
@@ -247,10 +256,13 @@ function renderList(){
   d.onclick=()=>open(c);$("list").appendChild(d)})}
 // sessions closed with Exit are kept out of the list (they stay in the archive) until they are live again or get new activity
 let EXITED={};try{EXITED=JSON.parse(localStorage.getItem("exited")||"{}")}catch(e){}
-const wasExited=c=>EXITED[c.id]!==undefined&&!c.live&&c.mtime<=EXITED[c.id]+60;
+const wasExited=c=>{const at=Math.max(EXITED[c.id]||0,c.exited_at||0);return at>0&&!c.live&&c.mtime<=at+60};   // closed here, from another client, or by exit-session
 function markExited(id){EXITED[id]=Date.now()/1000;try{localStorage.setItem("exited",JSON.stringify(EXITED))}catch(e){}
  convs=convs.filter(c=>c.id!==id);renderList();$("hs").textContent=convs.filter(c=>c.live).length+" live · "+convs.length+" chats"}
-async function loadList(){try{convs=(await api("/conversations")).filter(c=>!wasExited(c)).sort((a,b)=>b.mtime-a.mtime);renderList();$("hs").textContent=convs.filter(c=>c.live).length+" live · "+convs.length+" chats"}catch(e){}}
+async function loadList(){try{const all=await api("/conversations"),open=cur&&all.find(c=>c.id===cur.id);
+ const gone=open&&open.exited_at&&cur.live&&wasExited(open);   // the open chat was live and has just been closed elsewhere
+ if(open&&open.live)cur.live=open.live;
+ convs=all.filter(c=>!wasExited(c)).sort((a,b)=>b.mtime-a.mtime);if(gone){toast("Session exited");$("back").onclick()}renderList();$("hs").textContent=convs.filter(c=>c.live).length+" live · "+convs.length+" chats"}catch(e){}}
 // one-line headline of a tool call / result: the first meaningful line, fences and the arrow stripped
 function headline(t){const ls=String(t||"").split("\n");let head="";
  for(let l of ls){const raw=l.trim();if(!raw)continue;
@@ -258,6 +270,16 @@ function headline(t){const ls=String(t||"").split("\n");let head="";
   if(/^```/.test(raw))continue;
   return (head?head+": ":"")+raw.slice(0,200)}
  return head||"(empty)"}
+(function(){const lb=$("lb"),sl=$("lbs"),n=$("lbn");
+ const upd=()=>{const k=Math.round(sl.scrollLeft/sl.clientWidth);n.textContent=sl.children.length>1?`${k+1} / ${sl.children.length}`:""};
+ const close=()=>{lb.classList.remove("on");sl.innerHTML=""};
+ sl.onscroll=upd;$("lbx").onclick=close;sl.onclick=e=>{if(e.target.tagName!=="IMG")close()};
+ document.addEventListener("keydown",e=>{if(!lb.classList.contains("on"))return;
+  if(e.key==="Escape")close();else if(e.key==="ArrowRight")sl.scrollBy({left:sl.clientWidth,behavior:"smooth"});else if(e.key==="ArrowLeft")sl.scrollBy({left:-sl.clientWidth,behavior:"smooth"})});
+ document.addEventListener("click",e=>{const im=e.target.closest&&e.target.closest(".tx figure.gi img");if(!im)return;
+  e.stopPropagation();const all=[...im.closest(".b").querySelectorAll(".tx figure.gi img")];
+  sl.innerHTML="";all.forEach(a=>{const d=document.createElement("div"),i=document.createElement("img");i.src=a.src;d.appendChild(i);sl.appendChild(d)});
+  lb.classList.add("on");sl.scrollLeft=all.indexOf(im)*sl.clientWidth;upd()},true)})();
 function bubble(m){
  const d=document.createElement("div");
  // an assistant turn that is only a tool call ("→ Bash ...") is shown as a compact tool line, like the Android bundles
@@ -371,7 +393,9 @@ async function send(){
     const ext=(f.type.split("/")[1]||"png").replace("jpeg","jpg").replace(/[^a-z0-9]/gi,"");
     await api(`/conversations/${cur.id}/attachments`,{method:"POST",body:JSON.stringify({filename:f.name&&f.name!=="image.png"?f.name:`pasted-${Date.now()}-${i+1}.${ext}`,mime_type:f.type,data_base64:await b64(f),caption:last?t:"",id:mid()})});
     URL.revokeObjectURL(batch[i].url)}}
-  else await api(`/conversations/${cur.id}/send`,{method:"POST",body:JSON.stringify({text:t,id:mid()})})}
+  else{const id=cur.id,r=await api(`/conversations/${id}/send`,{method:"POST",body:JSON.stringify({text:t,id:mid()})});
+   if(r&&r.exited){if(pb)pb.remove();toast("Session exited");markExited(id);if(cur&&cur.id===id)$("back").onclick()}
+   else if(r&&r.exited===false)throw new Error("could not send /exit")}}
  catch(e){if(pb)pb.remove();toast("Send failed: "+e.message);$("inp").value=t;grow();pics=batch;renderPics()}}
 function grow(){const i=$("inp");i.style.height="auto";i.style.height=Math.min(i.scrollHeight,140)+"px"}
 $("inp").oninput=()=>{grow();CH.pos=-1;if(HPOP.open)hpopNarrow()};$("send").onclick=send;

@@ -523,6 +523,7 @@ class ChatActivity : Activity() {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             intent.addCategory(Intent.CATEGORY_OPENABLE)
             intent.type = "*/*"
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             try {
                 startActivityForResult(intent, PICK_ATTACHMENT_REQUEST)
@@ -1132,8 +1133,25 @@ class ChatActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != PICK_ATTACHMENT_REQUEST || resultCode != Activity.RESULT_OK) return
-        val uri = data?.data ?: return
-        Thread { handlePickedAttachment(uri) }.start()
+        // Multi-select returns clipData; a single pick may return either
+        // clipData or just data depending on the picker.
+        val uris = mutableListOf<Uri>()
+        data?.clipData?.let { cd -> for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris.add(it) } }
+        if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+        if (uris.isEmpty()) return
+        // The typed caption attaches to the first file only.
+        val caption = pendingAttachmentCaption
+        Thread {
+            var any = false
+            for ((i, uri) in uris.withIndex()) {
+                if (handlePickedAttachment(uri, if (i == 0) caption else "")) any = true
+            }
+            if (any) runOnUiThread {
+                input.setText("")
+                loadCached()
+                OutboxJobService.scheduleImmediate(this)
+            }
+        }.start()
     }
 
     // Copies the picked document into this app's own private storage
@@ -1143,7 +1161,7 @@ class ChatActivity : Activity() {
     // before a slow/queued upload gets around to actually reading it;
     // this app's own copy is durable the same way a typed message's local
     // row already is (never lost before the network is even touched).
-    private fun handlePickedAttachment(uri: Uri) {
+    private fun handlePickedAttachment(uri: Uri, caption: String): Boolean {
         val resolver = contentResolver
         var displayName = "file"
         var size = -1L
@@ -1180,21 +1198,17 @@ class ChatActivity : Activity() {
         } catch (e: Exception) {
             destFile.delete()
             runOnUiThread { Toast.makeText(this, "Couldn't read that file: ${e.message}", Toast.LENGTH_LONG).show() }
-            return
+            return false
         }
 
         try {
-            db.insertAttachmentOutbox(sessionId, destFile.absolutePath, displayName, mimeType, actualSize, pendingAttachmentCaption)
+            db.insertAttachmentOutbox(sessionId, destFile.absolutePath, displayName, mimeType, actualSize, caption)
         } catch (e: Exception) {
             destFile.delete()
             runOnUiThread { Toast.makeText(this, "Couldn't save attachment locally, try again: ${e.message}", Toast.LENGTH_LONG).show() }
-            return
+            return false
         }
-        runOnUiThread {
-            input.setText("")
-            loadCached()
-            OutboxJobService.scheduleImmediate(this)
-        }
+        return true
     }
 
     // Used by MessageAdapter's Download action -- prefers the already-local

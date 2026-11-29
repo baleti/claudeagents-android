@@ -28,6 +28,7 @@ class RelayClient(context: Context) {
         try {
             conn.requestMethod = method
             conn.setRequestProperty("X-Claude-Agents-Token", token)
+            conn.setRequestProperty("X-Client-Caps", "android-app")
             conn.connectTimeout = 8000
             conn.readTimeout = readTimeoutMs
             if (body != null) {
@@ -205,6 +206,21 @@ class RelayClient(context: Context) {
         body.put("caption", caption)
         body.put("id", id)
         return request("POST", "/api/v1/conversations/$sessionId/attachments", body, readTimeoutMs = 90000)
+    }
+
+    /** Raw bytes of a daemon-served image ("/api/v1/media/..", "/api/v1/img?p=..") or an https image URL. */
+    fun fetchBytes(pathOrUrl: String): ByteArray {
+        val url = if (pathOrUrl.startsWith("/")) URL("http://$host:$port$pathOrUrl") else URL(pathOrUrl)
+        val conn = url.openConnection() as HttpURLConnection
+        try {
+            if (pathOrUrl.startsWith("/")) conn.setRequestProperty("X-Claude-Agents-Token", token)
+            conn.connectTimeout = 8000
+            conn.readTimeout = 60000
+            if (conn.responseCode !in 200..299) throw RelayException(conn.responseCode, "HTTP ${conn.responseCode}")
+            return conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     class DownloadedAttachment(val filename: String, val mimeType: String, val data: ByteArray)
