@@ -82,6 +82,7 @@ class ChatActivity : Activity() {
     private var drawerSearchPopup: PopupWindow? = null
     private lateinit var listView: ListView
     private lateinit var adapter: MessageAdapter
+    private lateinit var search: ConversationSearch
     private lateinit var input: EditText
     private val polling = AtomicBoolean(false)
     private var pollThread: Thread? = null
@@ -279,6 +280,8 @@ class ChatActivity : Activity() {
         adapter = MessageAdapter(this)
         listView.adapter = adapter
         adapter.listView = listView
+        search = ConversationSearch(this, adapter, listView)
+        root.addView(search.view)
         root.addView(listView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // "just silence" while Claude works was the actual complaint --
@@ -566,6 +569,20 @@ class ChatActivity : Activity() {
         val drawerRoot = LinearLayout(this)
         drawerRoot.orientation = LinearLayout.VERTICAL
         drawerRoot.setBackgroundColor(Theme.surface)
+        val searchEntry = TextView(this)
+        searchEntry.text = "🔍  Search this conversation"
+        searchEntry.textSize = 14f
+        searchEntry.setTextColor(Theme.onBackground)
+        searchEntry.setPadding(dp(16), dp(16), dp(16), dp(12))
+        searchEntry.background = Theme.rippleOn(Theme.roundedDrawable(Color.TRANSPARENT, this))
+        searchEntry.setOnClickListener {
+            drawer.close()
+            search.open()
+        }
+        drawerRoot.addView(searchEntry)
+        val searchEntryDivider = View(this)
+        searchEntryDivider.setBackgroundColor(Theme.outlineVariant)
+        drawerRoot.addView(searchEntryDivider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
         val drawerTitle = TextView(this)
         drawerTitle.text = "Conversations"
         drawerTitle.textSize = 15f
@@ -699,6 +716,10 @@ class ChatActivity : Activity() {
     override fun onBackPressed() {
         if (::drawer.isInitialized && drawer.isOpen()) {
             drawer.close()
+            return
+        }
+        if (::search.isInitialized && search.isActive) {
+            search.close()
             return
         }
         // Asked for explicitly 2026-09-11 (AppSettingsActivity's own
@@ -1552,6 +1573,8 @@ class ChatActivity : Activity() {
         // and isn't fooled by tall trailing rows.
         val isFirstLoad = !everLoaded
         val nearBottom = isFirstLoad || run {
+            // Never pull the view off a search match when a poll comes in.
+            if (search.isActive) return@run false
             if (adapter.count == 0) return@run true
             val lastPos = listView.lastVisiblePosition
             if (lastPos != adapter.count - 1) return@run false
@@ -1660,6 +1683,7 @@ class ChatActivity : Activity() {
                 ChatDisplayRow("user", row.caption, status, id = "attachment_${row.id}", attachment = info) to row.createdAt
             }
         adapter.items = (messages + pendingOutbox + pendingAttachments).sortedBy { it.second }.map { it.first.copy(tsMs = it.second) }
+        search.onItemsChanged()
         extendReadAloudIfActive()
         if (nearBottom) {
             listView.post {

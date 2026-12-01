@@ -212,6 +212,17 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
     // default and let user tap on them so they get shown if needed").
     private val expandedIds = mutableSetOf<String>()
 
+    // Find-in-conversation (ConversationSearch): what to highlight, and the match being shown.
+    private var searchQuery = ""
+    private var searchHit: SearchHit? = null
+
+    fun setSearch(query: String, hit: SearchHit?) {
+        if (query == searchQuery && hit == searchHit) return
+        searchQuery = query
+        searchHit = hit
+        notifyDataSetChanged()
+    }
+
     override fun getCount(): Int = items.size
     override fun getItem(position: Int): ChatDisplayRow = items[position]
     override fun getItemId(position: Int): Long = position.toLong()
@@ -370,7 +381,8 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
         } else if (isBundle) {
             items0.forEachIndexed { idx, item ->
                 val key = item.id
-                val expanded = expandedIds.contains(key)
+                // The tool call holding the current search match shows itself expanded.
+                val expanded = expandedIds.contains(key) || searchHit?.itemId == key
                 val itemContainer = LinearLayout(context)
                 itemContainer.orientation = LinearLayout.VERTICAL
                 if (idx > 0) itemContainer.setPadding(0, dp(6), 0, 0)
@@ -418,6 +430,17 @@ class MessageAdapter(private val context: Context) : BaseAdapter() {
             }
             val imgs = InlineImages.extract(m.text).second
             if (imgs.isNotEmpty()) holder.body.addView(InlineImages.build(context, imgs, maxWidth))
+        }
+
+        if (searchQuery.isNotEmpty()) {
+            val hit = searchHit?.takeIf { it.rowId == m.id }
+            if (isBundle) {
+                items0.forEachIndexed { idx, item ->
+                    highlightMatches(holder.body.getChildAt(idx), searchQuery, -1, hit?.itemId == item.id)
+                }
+            } else {
+                highlightMatches(holder.body, searchQuery, hit?.ordinal ?: -1, false)
+            }
         }
 
         // Single tap opens Copy/Read-aloud; long-press (or double-tap) on a
