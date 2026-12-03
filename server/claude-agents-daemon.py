@@ -1173,7 +1173,7 @@ def local_image_allowed(path_str):
         return None
 
 
-_ATTACHED_IMG_RE = re.compile(r"^\[image attached: [^\]\n]*?/uploads/([0-9a-f]{32})\b[^\]\n]*\][ \t]*$", re.M)
+_ATTACHED_IMG_RE = re.compile(r"^\[image attached: [^\]\n]*?/uploads/([0-9a-f]{32})\b[^\]\n]*\]", re.M)   # the user's own text may follow the bracket on the same line
 
 
 def _attached_sub(m):
@@ -1184,7 +1184,7 @@ def _attached_sub(m):
                 return m.group(0)
     except OSError:
         return m.group(0)
-    return m.group(0) + f"\n![image](/api/v1/upload-img/{m.group(1)})"
+    return m.group(0) + f"\n![image](/api/v1/upload-img/{m.group(1)})\n"
 
 
 def embed_local_images(text):
@@ -1872,7 +1872,7 @@ def _norm(t):
 
 
 REWIND_PICKER_MARK = "Restore the code and/or conversation to the point before"
-REWIND_CONFIRM_MARK = "Confirm you want to restore to the point before you sent this message"
+REWIND_CONFIRM_MARK = "estore to the point before you sent this message"  # "Confirm you want to restore..." (old TUI) and "Restore to the point..." (new)
 _OPTION_RE = re.compile(r"^\s*[❯↓↑]?\s*(\d+)\.\s+(.*?)\s*$")
 _AGE_RE = re.compile(r"\((\d+)([smhd]) ago\)")
 _REWIND_DESC = {
@@ -2223,7 +2223,7 @@ def summarize_tool_use(name, tool_input):
 
 def summarize_content_blocks(content):
     if isinstance(content, str):
-        return content
+        return embed_local_images(content)
     if not isinstance(content, list):
         return ""
     parts = []
