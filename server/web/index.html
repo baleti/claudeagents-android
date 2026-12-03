@@ -340,10 +340,14 @@ function addMsgs(ms){
   if(!b.classList.contains("me")){let u=b.previousElementSibling;while(u&&!u.classList.contains("me"))u=u.previousElementSibling;   // new reply under a folded message stays folded
    if(u&&u.classList.contains("folded")){b.hidden=true;if(dv)dv.hidden=true;u.dataset.hid=(+u.dataset.hid||0)+1}}}});
  if(atBot&&added)box.scrollTop=box.scrollHeight}
+// put the cursor in the message box whenever a chat is showing (desktop only: on a phone it would pop the keyboard up)
+function focusInp(){const i=$("inp");if(!i||i.disabled||!document.body.classList.contains("chat")||!matchMedia("(pointer:fine)").matches)return;
+ if(document.querySelector("dialog[open]"))return;const a=document.activeElement;if(a&&a!==i&&a!==document.body&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return;i.focus({preventScroll:true})}
+addEventListener("focus",()=>setTimeout(focusInp,0));document.addEventListener("visibilitychange",()=>{if(!document.hidden)setTimeout(focusInp,0)});
 async function open(c){
  pics.forEach(p=>URL.revokeObjectURL(p.url));pics=[];renderPics(); lastDay="";cur=c;try{history.replaceState(null,"","#/chat/"+c.id)}catch(e){}$("bExit").style.display="";last=0;polling++;document.body.classList.add("chat");
  $("ct").firstChild.textContent=c.title||"(untitled)";$("cs").textContent=c.account_label||"";
- const pend=$("pend");$("msgs").innerHTML="";if(pend)$("msgs").appendChild(pend);$("inp").disabled=false;$("send").disabled=false;$("ask").style.display="none";renderList();
+ const pend=$("pend");$("msgs").innerHTML="";if(pend)$("msgs").appendChild(pend);$("inp").disabled=false;$("send").disabled=false;$("ask").style.display="none";renderList();focusInp();
  try{const r=await api(`/conversations/${c.id}/messages?since=0`);addMsgs(r.messages);$("msgs").scrollTop=$("msgs").scrollHeight}catch(e){}
  poll(polling)}
 async function poll(gen){
