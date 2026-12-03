@@ -101,7 +101,7 @@ dialog select,dialog textarea{background:var(--inp);color:var(--txt);border:1px 
 <div id="app">
  <section id="side">
   <header><h1>Claude Agents<div class="sub" id="hs"></div></h1>
-   <button id="bNew" title="New chat" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button></header>
+   <button id="bNew" title="New chat (Ctrl+N: picks the account with the most free weekly limit)" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button></header>
   <input id="search" placeholder="Search chats" autocomplete="off" title="Same query language as the Ctrl+Alt+C panel: words, //title x, //status busy, //account name, !word, a||b, /s age, /fts words (full text), /fts/live, /fts/archive">
   <div id="list"></div>
  </section>
@@ -233,13 +233,14 @@ function runDefaultCmd(raw){const dis=/^\s*\/(?:dbq|disable-base-query)\s*$/.tes
  return""}
 function visibleConvs(raw){return selectFor(effectiveQuery(raw))}
 function selectFor(q){
- if(!q)return convs;
- if(!SCHEMA){const l=q.toLowerCase();return convs.filter(c=>(c.title||"").toLowerCase().includes(l))}   // engine failed to load: plain substring
+ if(!q)return listed();
+ if(!SCHEMA){const l=q.toLowerCase();return listed().filter(c=>(c.title||"").toLowerCase().includes(l))}   // engine failed to load: plain substring
  const scopes=ftsScopes(q),parsed=DSL.parseQuery(SCHEMA,stripFts(q));
  const ft=ftsTokens(q).filter(x=>x.words);for(const x of ft)fetchFts(x.words.toLowerCase());
  const ext=(row,ty,v)=>ty!=="fts"?null:(h=>!!h&&h[row._c.id]!==undefined)(FTSH[String(v).toLowerCase()]);   // /fv/fts word (typed by hand) still works
  for(const t of parsed.terms)if(t.scoped&&t.value&&DSL.resolveNames(t.keys,TYPES).indexOf("fts")>=0)fetchFts(String(t.value).toLowerCase());
- let rows=convs.map(rowOf);
+ // the archive (/resume, /+resume) includes the exited sessions, newest archived first; a typed /s still overrides this order
+ let rows=(scopes&&scopes.archive?convs.slice().sort((a,b)=>archivedAt(b)-archivedAt(a)):listed()).map(rowOf);
  if(scopes)rows=rows.filter(r=>r._c.live?scopes.live:scopes.archive);
  for(const x of ft)rows=rows.filter(r=>{const h=FTSH[x.words.toLowerCase()];return !!h&&((h[r._c.id]!==undefined)!==x.neg)});   // a term not fetched yet hides everything until its hits arrive ("Searching...")
  return DSL.selectRows(SCHEMA,parsed,rows,r=>(r.title+" "+r.status+" "+r.path+" "+r.account.join(" ")).toLowerCase(),ext).map(r=>r._c)}
@@ -251,18 +252,21 @@ function renderList(){
   const d=document.createElement("div");d.className="row"+(cur&&cur.id==c.id?" on":"");
   const st=c.live?c.live.status:null;
   d.innerHTML=`<div class="av ${c.live?"live":""} ${st=="busy"?"busy":""}" style="background:${colOf(c.account)}">${esc((c.title||"?").trim().charAt(0).toUpperCase())}</div>
-  <div class="rb"><div class="r1"><span class="rt">${esc(c.title||"(untitled)")}</span><span class="rm">${ago(c.mtime)}</span></div>
+  <div class="rb"><div class="r1"><span class="rt">${esc(c.title||"(untitled)")}</span><span class="rm">${ago(archivedAt(c))}</span></div>
   <div class="r2"><span class="rs">${esc(c.account_label||c.account)}${c.context_pct!=null?" · ctx "+c.context_pct+"%":""}${st?" · "+esc(st):""}</span></div></div>`;
   d.onclick=()=>open(c);$("list").appendChild(d)})}
-// sessions closed with Exit are kept out of the list (they stay in the archive) until they are live again or get new activity
+// sessions closed with Exit are kept out of the plain list (/resume shows them) until they are live again or get new activity
 let EXITED={};try{EXITED=JSON.parse(localStorage.getItem("exited")||"{}")}catch(e){}
 const wasExited=c=>{const at=Math.max(EXITED[c.id]||0,c.exited_at||0);return at>0&&!c.live&&c.mtime<=at+60};   // closed here, from another client, or by exit-session
+const listed=()=>convs.filter(c=>!wasExited(c));
+const archivedAt=c=>c.live?c.mtime:Math.max(c.mtime,c.exited_at||0,EXITED[c.id]||0);   // when it was closed; last message if no exit was recorded
+const countText=()=>convs.filter(c=>c.live).length+" live · "+listed().length+" chats";
 function markExited(id){EXITED[id]=Date.now()/1000;try{localStorage.setItem("exited",JSON.stringify(EXITED))}catch(e){}
- convs=convs.filter(c=>c.id!==id);renderList();$("hs").textContent=convs.filter(c=>c.live).length+" live · "+convs.length+" chats"}
+ convs=convs.map(c=>c.id===id?{...c,live:null}:c);renderList();$("hs").textContent=countText()}
 async function loadList(){try{const all=await api("/conversations"),open=cur&&all.find(c=>c.id===cur.id);
  const gone=open&&open.exited_at&&cur.live&&wasExited(open);   // the open chat was live and has just been closed elsewhere
  if(open&&open.live)cur.live=open.live;
- convs=all.filter(c=>!wasExited(c)).sort((a,b)=>b.mtime-a.mtime);if(gone){toast("Session exited");$("back").onclick()}renderList();$("hs").textContent=convs.filter(c=>c.live).length+" live · "+convs.length+" chats"}catch(e){}}
+ convs=all.sort((a,b)=>b.mtime-a.mtime);if(gone){toast("Session exited");$("back").onclick()}renderList();$("hs").textContent=countText()}catch(e){}}
 // one-line headline of a tool call / result: the first meaningful line, fences and the arrow stripped
 function headline(t){const ls=String(t||"").split("\n");let head="";
  for(let l of ls){const raw=l.trim();if(!raw)continue;
@@ -508,10 +512,15 @@ const part=(name,pct,rs)=>`<span>${name}</span> ${typeof pct!=="number"?"--":`<b
 const accKey=k=>k==="claude"?"claude1":k;
 async function renderNewAccounts(){
  let us={};try{const u=await api("/usage");for(const a of u.accounts||[])us[accKey(a.account)]=a}catch(e){}
+ // Ctrl+N default: the account with the most free weekly limit (lowest weekly %); accounts with no reading rank last
+ const wk=a=>{const u=us[a.dir_key]||us[accKey(a.dir_key)];return u&&typeof u.weekly_pct==="number"?u.weekly_pct:101};
+ let best=0;accounts.forEach((a,i)=>{if(wk(a)<wk(accounts[best]))best=i});
  $("nAcc").innerHTML=accounts.map((a,i)=>{const u=us[a.dir_key]||us[accKey(a.dir_key)];
-  return `<label class="nacc${u&&u.stale?" st":""}"><input type="radio" name="nacc" value="${esc(a.dir_key)}"${i?"":" checked"}><span class="ni">${esc(a.dir_key)}</span><span class="nu">${u?part("session",u.session_pct,u.session_resets_at)+" &nbsp; "+part("weekly",u.weekly_pct,u.weekly_resets_at):""}</span></label>`}).join("")}
+  return `<label class="nacc${u&&u.stale?" st":""}"><input type="radio" name="nacc" value="${esc(a.dir_key)}"${i===best?" checked":""}><span class="ni">${esc(a.dir_key)}</span><span class="nu">${u?part("session",u.session_pct,u.session_resets_at)+" &nbsp; "+part("weekly",u.weekly_pct,u.weekly_resets_at):""}</span></label>`}).join("")}
 $("bNew").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
- dNew.showModal();await renderNewAccounts()};
+ if(!dNew.open)dNew.showModal();await renderNewAccounts();$("nTxt").focus()};
+// Ctrl+N: new chat on the account with the most free weekly limit (browsers keep Ctrl+N for a new window in a normal tab; it works in the installed app / kiosk window)
+addEventListener("keydown",e=>{if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&(e.key==="n"||e.key==="N")){e.preventDefault();$("bNew").onclick()}});
 $("nGo").onclick=async()=>{const t=$("nTxt").value.trim(),acc=(document.querySelector("input[name=nacc]:checked")||{}).value;
  // instant: close the dialog and show the new chat at once; the daemon boots the session in the background
  dNew.close();$("nTxt").value="";
