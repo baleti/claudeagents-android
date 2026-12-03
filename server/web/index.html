@@ -557,7 +557,7 @@ const hashId=()=>{const m=/^#\/chat\/([0-9a-fA-F-]{36})$/.exec(location.hash);re
 async function openFromHash(){const id=hashId();if(!id||(cur&&cur.id==id))return;
  const c=convs.find(x=>x.id==id)||{id,title:"",account_label:""};open(c)}
 // #/chat/new = press the New chat button (best account), then the hash becomes #/chat/<new id>; the hash is cleared first so a reload can't spawn twice
-const wantNew=()=>location.hash==="#/chat/new"?(history.replaceState(null,"",location.pathname+location.search),$("bNew").onclick(),true):false;
+const wantNew=()=>location.hash.startsWith("#/chat/new")?(history.replaceState(null,"",location.pathname+location.search),$("bNew").onclick(),true):false;
 addEventListener("hashchange",()=>{if(wantNew())return;if(hashId())openFromHash();else if(cur){$("back").onclick()}});
 async function start(){await loadList();if(wantNew()){}else await openFromHash();setInterval(()=>{if(!document.hidden)loadList()},10000)}
 start();
