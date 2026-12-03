@@ -1173,10 +1173,25 @@ def local_image_allowed(path_str):
         return None
 
 
+_ATTACHED_IMG_RE = re.compile(r"^\[image attached: [^\]\n]*?/uploads/([0-9a-f]{32})\b[^\]\n]*\][ \t]*$", re.M)
+
+
+def _attached_sub(m):
+    f = UPLOADS_DIR / m.group(1)
+    try:
+        with open(f, "rb") as fh:
+            if not sniff_image_mime(fh.read(16)):
+                return m.group(0)
+    except OSError:
+        return m.group(0)
+    return m.group(0) + f"\n![image](/api/v1/upload-img/{m.group(1)})"
+
+
 def embed_local_images(text):
     """Turn markdown images / bare image-path lines that point at real local files into daemon-served images."""
     if "/" not in text or ("![" not in text and "." not in text):
         return text
+    text = _ATTACHED_IMG_RE.sub(_attached_sub, text)
 
     def md_sub(m):
         alt, src = m.group(1), m.group(2).strip("<>")
@@ -2888,6 +2903,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if f.is_file():
                     return self._send_image(f, mime)
             return self._reject(404, "not found")
+
+        m = re.match(r"^/api/v1/upload-img/([0-9a-f]{32})$", path)
+        if m:
+            f = UPLOADS_DIR / m.group(1)
+            if not f.is_file():
+                return self._reject(404, "not found")
+            return self._send_image(f, "image/png")
 
         if path == "/api/v1/img":
             f = local_image_allowed((qs.get("p") or [""])[0])
