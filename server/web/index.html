@@ -101,7 +101,7 @@ dialog select,dialog textarea{background:var(--inp);color:var(--txt);border:1px 
 <div id="app">
  <section id="side">
   <header><h1>Claude Agents<div class="sub" id="hs"></div></h1>
-   <button id="bNew" title="New chat on the account with the most free 5-hour/weekly limit (Ctrl+N)" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button><button id="bNewMore" title="New chat on a chosen account" aria-label="More">⋮</button></header>
+   <button id="bNew" title="New chat, rotating between accounts that still have headroom (Ctrl+N)" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button><button id="bNewMore" title="New chat on a chosen account" aria-label="More">⋮</button></header>
   <input id="search" placeholder="Search chats" autocomplete="off" title="Same query language as the Ctrl+Alt+C panel: words, //title x, //status busy, //account name, !word, a||b, /s age, /fts words (full text), /fts/live, /fts/archive">
   <div id="list"></div>
  </section>
@@ -519,10 +519,18 @@ async function renderNewAccounts(){
   return `<label class="nacc${u&&u.stale?" st":""}"><input type="radio" name="nacc" value="${esc(a.dir_key)}"${i===best?" checked":""}><span class="ni">${esc(a.dir_key)}</span><span class="nu">${u?part("session",u.session_pct,u.session_resets_at)+" &nbsp; "+part("weekly",u.weekly_pct,u.weekly_resets_at):""}</span></label>`}).join("")}
 // New chat / Ctrl+N: no dialog, starts at once on the account with the most headroom (its tighter limit: lower of 5-hour and weekly free)
 async function bestAccount(){let us={};try{const u=await api("/usage");for(const a of u.accounts||[])us[accKey(a.account)]=a}catch(e){}
- let best=null,bf=-1;for(const a of accounts){const u=us[a.dir_key]||us[accKey(a.dir_key)];
+ // round robin among healthy accounts: every account with a reading and >=15% free (tighter of 5-hour/weekly) is a candidate;
+ // the one chosen longest ago wins (ties: most free). If none is healthy, the one with the most free. Spreads load instead of draining one account.
+ let last={};try{last=JSON.parse(localStorage.getItem("newChatLast")||"{}")}catch(e){}
+ const c=[];for(const a of accounts){const u=us[a.dir_key]||us[accKey(a.dir_key)];
   if(!u||typeof u.session_pct!=="number"||typeof u.weekly_pct!=="number")continue;
-  const f=100-Math.max(u.session_pct,u.weekly_pct);if(f>bf){bf=f;best=a.dir_key}}
- return best||(accounts[0]&&accounts[0].dir_key)}
+  c.push({k:a.dir_key,f:100-Math.max(u.session_pct,u.weekly_pct)})}
+ if(!c.length)return accounts[0]&&accounts[0].dir_key;
+ const ok=c.filter(x=>x.f>=15);
+ const pool=ok.length?ok:[c.reduce((m,x)=>x.f>m.f?x:m)];
+ pool.sort((x,y)=>(last[x.k]||0)-(last[y.k]||0)||y.f-x.f);
+ last[pool[0].k]=Date.now();try{localStorage.setItem("newChatLast",JSON.stringify(last))}catch(e){}
+ return pool[0].k}
 $("bNew").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
  spawnChat("",await bestAccount())};
 // the three-dots next to it: the dialog with every account's usage, to choose by hand

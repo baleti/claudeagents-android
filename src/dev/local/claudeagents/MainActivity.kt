@@ -284,24 +284,32 @@ class MainActivity : Activity() {
 
     private val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7")
 
-    // "+" default: start at once on the account with the most headroom,
-    // judged by its tighter limit (the lower of 5-hourly and weekly free).
-    // Accounts with no reading rank last; a failed usage fetch falls back to claude1.
+    // "+" default: round robin among healthy accounts. Candidates are accounts with a
+    // reading and >=15% free (tighter of 5-hourly and weekly); the one chosen longest ago
+    // wins (ties: most free). If none is healthy, the one with the most free. A failed
+    // usage fetch falls back to the least recently chosen account overall.
     private fun spawnOnBestAccount() {
         Toast.makeText(this, "Starting session…", Toast.LENGTH_SHORT).show()
         Thread {
-            var best = accountKeys[0]
+            val prefs = getSharedPreferences("new_chat_last", MODE_PRIVATE)
+            fun last(k: String) = prefs.getLong(k, 0L)
+            var best = accountKeys.minByOrNull { last(it) } ?: accountKeys[0]
             try {
                 val accs = RelayClient(this).getUsage().optJSONArray("accounts")
-                var bestFree = -1.0
+                val c = ArrayList<Pair<String, Double>>()
                 if (accs != null) for (i in 0 until accs.length()) {
                     val a = accs.getJSONObject(i)
                     val k = a.optString("account")
                     if (k !in accountKeys || a.isNull("session_pct") || a.isNull("weekly_pct")) continue
-                    val free = 100.0 - maxOf(a.optDouble("session_pct"), a.optDouble("weekly_pct"))
-                    if (free > bestFree) { bestFree = free; best = k }
+                    c.add(k to 100.0 - maxOf(a.optDouble("session_pct"), a.optDouble("weekly_pct")))
+                }
+                if (c.isNotEmpty()) {
+                    val ok = c.filter { it.second >= 15.0 }
+                    val pool = if (ok.isNotEmpty()) ok else listOf(c.maxByOrNull { it.second }!!)
+                    best = pool.sortedWith(compareBy<Pair<String, Double>> { last(it.first) }.thenByDescending { it.second }).first().first
                 }
             } catch (_: Exception) {}
+            prefs.edit().putLong(best, System.currentTimeMillis()).apply()
             runOnUiThread { spawnEmptySession(best) }
         }.start()
     }
