@@ -101,7 +101,7 @@ dialog select,dialog textarea{background:var(--inp);color:var(--txt);border:1px 
 <div id="app">
  <section id="side">
   <header><h1>Claude Agents<div class="sub" id="hs"></div></h1>
-   <button id="bNew" title="New chat, rotating between accounts that still have headroom (Ctrl+N)" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button><button id="bNewMore" title="New chat on a chosen account" aria-label="More">⋮</button></header>
+   <button id="bNew" title="New chat, rotating between accounts that still have headroom (Ctrl+N / Ctrl+Alt+N)" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button><button id="bNewMore" title="New chat on a chosen account" aria-label="More">⋮</button></header>
   <input id="search" placeholder="Search chats" autocomplete="off" title="Same query language as the Ctrl+Alt+C panel: words, //title x, //status busy, //account name, !word, a||b, /s age, /fts words (full text), /fts/live, /fts/archive">
   <div id="list"></div>
  </section>
@@ -536,8 +536,8 @@ $("bNew").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
 // the three-dots next to it: the dialog with every account's usage, to choose by hand
 $("bNewMore").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
  if(!dNew.open)dNew.showModal();await renderNewAccounts();$("nTxt").focus()};
-// Ctrl+N: new chat on the account with the most free weekly limit (browsers keep Ctrl+N for a new window in a normal tab; it works in the installed app / kiosk window)
-addEventListener("keydown",e=>{if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&(e.key==="n"||e.key==="N")){e.preventDefault();$("bNew").onclick()}});
+// Ctrl+N and Ctrl+Alt+N (the latter also works in a normal browser tab): new chat on the account with the most free weekly limit (browsers keep Ctrl+N for a new window in a normal tab; it works in the installed app / kiosk window)
+addEventListener("keydown",e=>{if(e.ctrlKey&&!e.shiftKey&&!e.metaKey&&(e.code==="KeyN"||e.key==="n"||e.key==="N")){e.preventDefault();$("bNew").onclick()}});
 $("nGo").onclick=()=>{const t=$("nTxt").value.trim(),acc=(document.querySelector("input[name=nacc]:checked")||{}).value;spawnChat(t,acc)};
 async function spawnChat(t,acc){
  // instant: close the dialog and show the new chat at once; the daemon boots the session in the background
