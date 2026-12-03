@@ -231,8 +231,10 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
             put("mtime", maxOf(c.mtime, getConversation(c.id)?.mtime ?: 0.0))
             put("line_count", c.lineCount)
             if (c.tokens != null) put("tokens", c.tokens) else putNull("tokens")
-            put("live_pane", c.livePane)
-            put("live_status", c.liveStatus)
+            // A conversation being exited stays out of the live list.
+            val closing = ExitLogic.isClosing(c.id)
+            put("live_pane", if (closing) null else c.livePane)
+            put("live_status", if (closing) null else c.liveStatus)
             if (c.msgs != null) put("msgs", c.msgs) else putNull("msgs")
             put("cwd", c.cwd)
         }
@@ -291,6 +293,14 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
             }
         }
         return out
+    }
+
+    fun setLive(id: String, pane: String?, status: String?) {
+        val cv = ContentValues().apply {
+            put("live_pane", pane)
+            put("live_status", status)
+        }
+        writableDatabase.update("conversations", cv, "id = ?", arrayOf(id))
     }
 
     fun deleteConversation(id: String) {

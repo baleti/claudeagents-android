@@ -1018,6 +1018,7 @@ class ChatActivity : Activity() {
     // input on a confirmed commit. Returns whether the write succeeded.
     private fun sendText(text: String): Boolean {
         try {
+            ExitLogic.forget(sessionId)
             db.insertOutbox(sessionId, text, viaResume = archivedOrigin)
         } catch (e: Exception) {
             Toast.makeText(this, "Couldn't save message locally, try again: ${e.message}", Toast.LENGTH_LONG).show()
@@ -1061,25 +1062,10 @@ class ChatActivity : Activity() {
             .show()
     }
 
+    // Leaves the screen at once; ExitLogic sends the request in the background.
     private fun exitSession() {
-        Toast.makeText(this, "Exiting session…", Toast.LENGTH_SHORT).show()
-        Thread {
-            try {
-                RelayClient(this).exit(sessionId)
-                SyncJobService.scheduleImmediate(this)
-                runOnUiThread {
-                    Toast.makeText(this, "Session exited", Toast.LENGTH_SHORT).show()
-                    finish()
-                }
-            } catch (e: Exception) {
-                // Older daemon builds answer 409 "not live" for a session that already exited.
-                if (e.message?.contains("not live") == true) {
-                    runOnUiThread { finish() }
-                    return@Thread
-                }
-                runOnUiThread { Toast.makeText(this, "Exit failed: ${e.message}", Toast.LENGTH_LONG).show() }
-            }
-        }.apply { isDaemon = true; name = "ExitSession"; start() }
+        ExitLogic.exit(this, sessionId, db.getConversation(sessionId)?.title ?: intent.getStringExtra("title") ?: "")
+        finish()
     }
 
     private fun restartSession() {
@@ -1223,6 +1209,7 @@ class ChatActivity : Activity() {
         }
 
         try {
+            ExitLogic.forget(sessionId)
             db.insertAttachmentOutbox(sessionId, destFile.absolutePath, displayName, mimeType, actualSize, caption)
         } catch (e: Exception) {
             destFile.delete()
