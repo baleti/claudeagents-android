@@ -282,9 +282,69 @@ class MainActivity : Activity() {
         super.onBackPressed()
     }
 
+    private val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7")
+
+    // "+" default: start at once on the account with the most headroom,
+    // judged by its tighter limit (the lower of 5-hourly and weekly free).
+    // Accounts with no reading rank last; a failed usage fetch falls back to claude1.
+    private fun spawnOnBestAccount() {
+        Toast.makeText(this, "Starting session…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var best = accountKeys[0]
+            try {
+                val accs = RelayClient(this).getUsage().optJSONArray("accounts")
+                var bestFree = -1.0
+                if (accs != null) for (i in 0 until accs.length()) {
+                    val a = accs.getJSONObject(i)
+                    val k = a.optString("account")
+                    if (k !in accountKeys || a.isNull("session_pct") || a.isNull("weekly_pct")) continue
+                    val free = 100.0 - maxOf(a.optDouble("session_pct"), a.optDouble("weekly_pct"))
+                    if (free > bestFree) { bestFree = free; best = k }
+                }
+            } catch (_: Exception) {}
+            runOnUiThread { spawnEmptySession(best) }
+        }.start()
+    }
+
+    // Three-dots entry "New chat on account...": the manual picker with usage per account.
+    private fun showAccountPicker(anchor: View) {
+            // Each entry carries that account's session/weekly usage, so the
+            // spawn menu doubles as the usage view. The menu opens at once
+            // with the last cached figures (plain names if none yet); a fresh
+            // fetch updates the rows in place when it arrives, and a slow or
+            // failed fetch (spotty connection) just leaves the cache showing.
+            val keys = accountKeys
+            val prefs = getSharedPreferences("usage_cache", MODE_PRIVATE)
+            fun labelsFor(pct: Map<String, String>) = keys.mapIndexed { i, k -> "claude${i + 1}" + (pct[k]?.let { "   $it" } ?: "") }
+            val cached = HashMap<String, String>()
+            try {
+                val o = org.json.JSONObject(prefs.getString("pct", "{}") ?: "{}")
+                for (k in o.keys()) cached[k] = o.getString(k)
+            } catch (_: Exception) {}
+            var labels = labelsFor(cached)
+            val update = Theme.showMenu(this, anchor, labels, hPadDp = 10, alignEnd = true) { picked ->
+                val idx = labels.indexOf(picked)
+                if (idx >= 0) spawnEmptySession(keys[idx])
+            }
+            Thread {
+                try {
+                    val accs = RelayClient(this).getUsage().optJSONArray("accounts") ?: return@Thread
+                    val pct = HashMap<String, String>(cached)
+                    for (i in 0 until accs.length()) {
+                        val a = accs.getJSONObject(i)
+                        fun p(k: String) = if (a.isNull(k)) "--" else Math.round(a.optDouble(k)).toInt().toString() + "%"
+                        pct[a.optString("account")] = "S ${p("session_pct")}  W ${p("weekly_pct")}"
+                    }
+                    prefs.edit().putString("pct", org.json.JSONObject(pct as Map<*, *>).toString()).apply()
+                    runOnUiThread { labels = labelsFor(pct); update(labels) }
+                } catch (_: Exception) {}
+            }.start()
+    }
+
     private fun showOverflowMenu(anchor: View) {
-        Theme.showMenu(this, anchor, listOf("Archive", "Read aloud settings", "Settings")) { picked ->
+        Theme.showMenu(this, anchor, listOf("New chat on account…", "Archive", "Read aloud settings", "Settings")) { picked ->
             when (picked) {
+                "New chat on account…" -> showAccountPicker(anchor)
                 "Archive" -> startActivity(Intent(this, ArchiveActivity::class.java))
                 "Read aloud settings" -> startActivity(Intent(this, TtsSettingsActivity::class.java))
                 "Settings" -> startActivity(Intent(this, AppSettingsActivity::class.java))
@@ -611,39 +671,8 @@ class MainActivity : Activity() {
         val newButtonParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         newButtonParams.marginStart = dp(8)
         newButtonParams.gravity = Gravity.CENTER_VERTICAL
-        newButton.setOnClickListener {
-            // Each entry carries that account's session/weekly usage, so the
-            // spawn menu doubles as the usage view. The menu opens at once
-            // with the last cached figures (plain names if none yet); a fresh
-            // fetch updates the rows in place when it arrives, and a slow or
-            // failed fetch (spotty connection) just leaves the cache showing.
-            val keys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7")
-            val prefs = getSharedPreferences("usage_cache", MODE_PRIVATE)
-            fun labelsFor(pct: Map<String, String>) = keys.mapIndexed { i, k -> "claude${i + 1}" + (pct[k]?.let { "   $it" } ?: "") }
-            val cached = HashMap<String, String>()
-            try {
-                val o = org.json.JSONObject(prefs.getString("pct", "{}") ?: "{}")
-                for (k in o.keys()) cached[k] = o.getString(k)
-            } catch (_: Exception) {}
-            var labels = labelsFor(cached)
-            val update = Theme.showMenu(this, newButton, labels, hPadDp = 10, alignEnd = true) { picked ->
-                val idx = labels.indexOf(picked)
-                if (idx >= 0) spawnEmptySession(keys[idx])
-            }
-            Thread {
-                try {
-                    val accs = RelayClient(this).getUsage().optJSONArray("accounts") ?: return@Thread
-                    val pct = HashMap<String, String>(cached)
-                    for (i in 0 until accs.length()) {
-                        val a = accs.getJSONObject(i)
-                        fun p(k: String) = if (a.isNull(k)) "--" else Math.round(a.optDouble(k)).toInt().toString() + "%"
-                        pct[a.optString("account")] = "S ${p("session_pct")}  W ${p("weekly_pct")}"
-                    }
-                    prefs.edit().putString("pct", org.json.JSONObject(pct as Map<*, *>).toString()).apply()
-                    runOnUiThread { labels = labelsFor(pct); update(labels) }
-                } catch (_: Exception) {}
-            }.start()
-        }
+        newButton.setOnClickListener { spawnOnBestAccount() }
+        newButton.setOnLongClickListener { showAccountPicker(newButton); true }
         searchRow.addView(newButton, newButtonParams)
 
         // No visible ActionBar anywhere in this app (every screen hides it

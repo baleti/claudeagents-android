@@ -101,7 +101,7 @@ dialog select,dialog textarea{background:var(--inp);color:var(--txt);border:1px 
 <div id="app">
  <section id="side">
   <header><h1>Claude Agents<div class="sub" id="hs"></div></h1>
-   <button id="bNew" title="New chat (Ctrl+N: picks the account with the most free weekly limit)" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button></header>
+   <button id="bNew" title="New chat on the account with the most free 5-hour/weekly limit (Ctrl+N)" aria-label="New chat"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span></button><button id="bNewMore" title="New chat on a chosen account" aria-label="More">⋮</button></header>
   <input id="search" placeholder="Search chats" autocomplete="off" title="Same query language as the Ctrl+Alt+C panel: words, //title x, //status busy, //account name, !word, a||b, /s age, /fts words (full text), /fts/live, /fts/archive">
   <div id="list"></div>
  </section>
@@ -517,20 +517,30 @@ async function renderNewAccounts(){
  let best=0;accounts.forEach((a,i)=>{if(wk(a)<wk(accounts[best]))best=i});
  $("nAcc").innerHTML=accounts.map((a,i)=>{const u=us[a.dir_key]||us[accKey(a.dir_key)];
   return `<label class="nacc${u&&u.stale?" st":""}"><input type="radio" name="nacc" value="${esc(a.dir_key)}"${i===best?" checked":""}><span class="ni">${esc(a.dir_key)}</span><span class="nu">${u?part("session",u.session_pct,u.session_resets_at)+" &nbsp; "+part("weekly",u.weekly_pct,u.weekly_resets_at):""}</span></label>`}).join("")}
+// New chat / Ctrl+N: no dialog, starts at once on the account with the most headroom (its tighter limit: lower of 5-hour and weekly free)
+async function bestAccount(){let us={};try{const u=await api("/usage");for(const a of u.accounts||[])us[accKey(a.account)]=a}catch(e){}
+ let best=null,bf=-1;for(const a of accounts){const u=us[a.dir_key]||us[accKey(a.dir_key)];
+  if(!u||typeof u.session_pct!=="number"||typeof u.weekly_pct!=="number")continue;
+  const f=100-Math.max(u.session_pct,u.weekly_pct);if(f>bf){bf=f;best=a.dir_key}}
+ return best||(accounts[0]&&accounts[0].dir_key)}
 $("bNew").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
+ spawnChat("",await bestAccount())};
+// the three-dots next to it: the dialog with every account's usage, to choose by hand
+$("bNewMore").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
  if(!dNew.open)dNew.showModal();await renderNewAccounts();$("nTxt").focus()};
 // Ctrl+N: new chat on the account with the most free weekly limit (browsers keep Ctrl+N for a new window in a normal tab; it works in the installed app / kiosk window)
 addEventListener("keydown",e=>{if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&(e.key==="n"||e.key==="N")){e.preventDefault();$("bNew").onclick()}});
-$("nGo").onclick=async()=>{const t=$("nTxt").value.trim(),acc=(document.querySelector("input[name=nacc]:checked")||{}).value;
+$("nGo").onclick=()=>{const t=$("nTxt").value.trim(),acc=(document.querySelector("input[name=nacc]:checked")||{}).value;spawnChat(t,acc)};
+async function spawnChat(t,acc){
  // instant: close the dialog and show the new chat at once; the daemon boots the session in the background
- dNew.close();$("nTxt").value="";
+ if(dNew.open)dNew.close();$("nTxt").value="";
  cur=null;polling++;document.body.classList.add("chat");$("bExit").style.display="none";
  $("ct").firstChild.textContent=t?t.slice(0,60):"New chat";$("cs").textContent="starting…";
  $("msgs").innerHTML="";$("ask").style.display="none";$("typing").textContent="";$("inp").disabled=true;$("send").disabled=true;
  if(t){const p=document.createElement("div");p.id="pend";p.className="b me";p.textContent=t;$("msgs").appendChild(p)}
  try{const r=await api("/spawn",{method:"POST",body:JSON.stringify({account:acc,text:t,async:true})});
   await loadList();const c=convs.find(x=>x.id==r.session_id)||r.conversation;if(c){await open(c);$("inp").focus()}}
- catch(e){toast("Spawn failed: "+e.message);document.body.classList.remove("chat");renderList()}};
+ catch(e){toast("Spawn failed: "+e.message);document.body.classList.remove("chat");renderList()}}
 const hashId=()=>{const m=/^#\/chat\/([0-9a-fA-F-]{36})$/.exec(location.hash);return m?m[1]:null};
 async function openFromHash(){const id=hashId();if(!id||(cur&&cur.id==id))return;
  const c=convs.find(x=>x.id==id)||{id,title:"",account_label:""};open(c)}
