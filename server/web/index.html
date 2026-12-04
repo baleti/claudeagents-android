@@ -106,7 +106,7 @@ dialog select,dialog textarea{background:var(--inp);color:var(--txt);border:1px 
   <div id="list"></div>
  </section>
  <section id="main">
-  <header><button id="back"><span class="ic">←</span></button><h1 id="ct">Select a chat<div class="sub" id="cs"></div></h1><button id="bExit" title="Exit session (runs /exit and closes the shell)" aria-label="Exit session" style="display:none"><span class="ic">⏻</span></button></header>
+  <header><button id="back"><span class="ic">←</span></button><h1 id="ct">Select a chat<div class="sub" id="cs"></div></h1><button id="bExit" title="Exit session (runs /exit and closes the shell). Ctrl+Alt+W exits without asking" aria-label="Exit session" style="display:none"><span class="ic">⏻</span></button></header>
   <div id="msgs"><div id="empty">Pick a conversation on the left,<br>or start a new one with the New chat button at the top.</div></div>
   <div id="typing"></div><div id="ask"></div>
   <div id="pics"></div>
@@ -499,14 +499,17 @@ $("bExit").onclick=e=>{if(!cur)return;e.stopPropagation();
 $("xpNo").onclick=xpClose;
 addEventListener("mousedown",e=>{if(!e.target.closest("#xp,#bExit"))xpClose()});
 addEventListener("keydown",e=>{if(e.key==="Escape")xpClose()});
-$("xpGo").onclick=async()=>{xpClose();if(!cur)return;
- const b=$("bExit");b.disabled=true;
+async function exitChat(){xpClose();const b=$("bExit");if(!cur||b.disabled)return;
+ b.disabled=true;
  const id=cur.id;let done=false;
  try{await api("/conversations/"+id+"/exit",{method:"POST",body:"{}"});toast("Session exited");done=true}
  catch(e){if(/not live|409/i.test(e.message)){toast("Session already exited");done=true}else toast("Exit failed: "+e.message)}
  b.disabled=false;
  if(done&&cur&&cur.id===id){markExited(id);$("back").onclick()}   // gone from the left pane at once, and back to the empty main screen
- else loadList()};
+ else loadList()}
+$("xpGo").onclick=exitChat;
+// Ctrl+Alt+W: exit the open session at once (the ⏻ button and its Exit confirmation in one go)
+addEventListener("keydown",e=>{if(e.ctrlKey&&e.altKey&&!e.shiftKey&&!e.metaKey&&e.code==="KeyW"){e.preventDefault();if(!e.repeat&&$("bExit").style.display!=="none")exitChat()}});
 $("back").onclick=()=>{try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}$("bExit").style.display="none";document.body.classList.remove("chat");polling++;cur=null;renderList()};
 function fmtReset(s){if(!s)return"";const d=(new Date(s)-Date.now())/60000;if(d<=0)return"resets now";return d<120?"resets in "+Math.round(d)+" min":d<2880?"resets in "+Math.round(d/60)+" h":"resets in "+Math.round(d/1440)+" d"}
 const cls=p=>p>=90?"x":p>=70?"w":"";
