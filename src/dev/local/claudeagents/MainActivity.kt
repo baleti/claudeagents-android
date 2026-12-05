@@ -286,7 +286,7 @@ class MainActivity : Activity() {
 
     // "+" default: round robin among healthy accounts. Candidates are accounts with a
     // reading and >=15% free (tighter of 5-hourly and weekly); the one chosen longest ago
-    // wins (ties: most free). If none is healthy, the one with the most free. A failed
+    // wins (ties: most free). If none is healthy, nothing is started (toast). A failed
     // usage fetch falls back to the least recently chosen account overall.
     private fun spawnOnBestAccount() {
         Toast.makeText(this, "Starting session…", Toast.LENGTH_SHORT).show()
@@ -301,11 +301,21 @@ class MainActivity : Activity() {
                     val a = accs.getJSONObject(i)
                     val k = a.optString("account")
                     if (k !in accountKeys || a.isNull("session_pct") || a.isNull("weekly_pct")) continue
-                    c.add(k to 100.0 - maxOf(a.optDouble("session_pct"), a.optDouble("weekly_pct")))
+                    // a window whose reset time has passed is empty again, whatever the stale reading says
+                    val now = System.currentTimeMillis()
+                    fun eff(pct: String, at: String): Double {
+                        val r = a.optString(at, "")
+                        val t = if (r.isEmpty() || a.isNull(at)) null else try { java.time.OffsetDateTime.parse(r).toInstant().toEpochMilli() } catch (_: Exception) { null }
+                        return if (t != null && t < now) 0.0 else a.optDouble(pct)
+                    }
+                    c.add(k to 100.0 - maxOf(eff("session_pct", "session_resets_at"), eff("weekly_pct", "weekly_resets_at")))
                 }
                 if (c.isNotEmpty()) {
-                    val ok = c.filter { it.second >= 15.0 }
-                    val pool = if (ok.isNotEmpty()) ok else listOf(c.maxByOrNull { it.second }!!)
+                    val pool = c.filter { it.second >= 15.0 }
+                    if (pool.isEmpty()) {
+                        runOnUiThread { Toast.makeText(this, "No account has limit left - use the ⋮ menu to pick one anyway", Toast.LENGTH_LONG).show() }
+                        return@Thread
+                    }
                     best = pool.sortedWith(compareBy<Pair<String, Double>> { last(it.first) }.thenByDescending { it.second }).first().first
                 }
             } catch (_: Exception) {}

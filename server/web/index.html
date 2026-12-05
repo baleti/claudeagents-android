@@ -531,15 +531,16 @@ async function bestAccount(){let us={};try{const u=await api("/usage");for(const
  let last={};try{last=JSON.parse(localStorage.getItem("newChatLast")||"{}")}catch(e){}
  const c=[];for(const a of accounts){const u=us[a.dir_key]||us[accKey(a.dir_key)];
   if(!u||typeof u.session_pct!=="number"||typeof u.weekly_pct!=="number")continue;
-  c.push({k:a.dir_key,f:100-Math.max(u.session_pct,u.weekly_pct)})}
+  const e=(p,at)=>{const t=u[at]?Date.parse(u[at]):NaN;return !isNaN(t)&&t<Date.now()?0:u[p]}; // reset already passed = empty again
+  c.push({k:a.dir_key,f:100-Math.max(e("session_pct","session_resets_at"),e("weekly_pct","weekly_resets_at"))})}
  if(!c.length)return accounts[0]&&accounts[0].dir_key;
- const ok=c.filter(x=>x.f>=15);
- const pool=ok.length?ok:[c.reduce((m,x)=>x.f>m.f?x:m)];
+ const pool=c.filter(x=>x.f>=15);
+ if(!pool.length){toast("No account has limit left - use the ⋮ menu to pick one anyway");return null}
  pool.sort((x,y)=>(last[x.k]||0)-(last[y.k]||0)||y.f-x.f);
  last[pool[0].k]=Date.now();try{localStorage.setItem("newChatLast",JSON.stringify(last))}catch(e){}
  return pool[0].k}
 $("bNew").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
- spawnChat("",await bestAccount())};
+ const b=await bestAccount();if(b)spawnChat("",b)};
 // the three-dots next to it: the dialog with every account's usage, to choose by hand
 $("bNewMore").onclick=async()=>{try{accounts=await api("/accounts")}catch(e){return}
  if(!dNew.open)dNew.showModal();await renderNewAccounts();$("nTxt").focus()};
