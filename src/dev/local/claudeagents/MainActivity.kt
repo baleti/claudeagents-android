@@ -282,7 +282,7 @@ class MainActivity : Activity() {
         super.onBackPressed()
     }
 
-    private val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7")
+    private val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7", "claude9")
 
     // "+" default: round robin among healthy accounts. Candidates are accounts with a
     // reading and >=15% free (tighter of 5-hourly and weekly); the one chosen longest ago
@@ -476,7 +476,7 @@ class MainActivity : Activity() {
 
         // Same dir_key spelling as everywhere else in this app (see
         // ConversationColumns.accountNumber) -- the daemon's ACCOUNT_DIRS.
-        val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7")
+        val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7", "claude-ksr", "claude9")
         var selected = 0
         val acctButtons = mutableListOf<Button>()
         fun restyle() {
