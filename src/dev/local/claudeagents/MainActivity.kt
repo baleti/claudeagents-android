@@ -331,9 +331,9 @@ class MainActivity : Activity() {
             // with the last cached figures (plain names if none yet); a fresh
             // fetch updates the rows in place when it arrives, and a slow or
             // failed fetch (spotty connection) just leaves the cache showing.
-            val keys = accountKeys
+            val keys = accountKeys + "claude-ksr"
             val prefs = getSharedPreferences("usage_cache", MODE_PRIVATE)
-            fun labelsFor(pct: Map<String, String>) = keys.mapIndexed { i, k -> "claude${i + 1}" + (pct[k]?.let { "   $it" } ?: "") }
+            fun labelsFor(pct: Map<String, String>) = keys.map { k -> (if (k == "claude-ksr") "ksr" else "claude" + ConversationColumns.accountNumber(k)) + (pct[k]?.let { "   $it" } ?: "") }
             val cached = HashMap<String, String>()
             try {
                 val o = org.json.JSONObject(prefs.getString("pct", "{}") ?: "{}")
