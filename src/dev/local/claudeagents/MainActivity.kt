@@ -331,7 +331,7 @@ class MainActivity : Activity() {
             // with the last cached figures (plain names if none yet); a fresh
             // fetch updates the rows in place when it arrives, and a slow or
             // failed fetch (spotty connection) just leaves the cache showing.
-            val keys = accountKeys + "claude-ksr"
+            val keys = accountKeys.take(7) + "claude-ksr" + accountKeys.drop(7)
             val prefs = getSharedPreferences("usage_cache", MODE_PRIVATE)
             fun labelsFor(pct: Map<String, String>) = keys.map { k -> (if (k == "claude-ksr") "ksr" else "claude" + ConversationColumns.accountNumber(k)) + (pct[k]?.let { "   $it" } ?: "") }
             val cached = HashMap<String, String>()
@@ -476,7 +476,7 @@ class MainActivity : Activity() {
 
         // Same dir_key spelling as everywhere else in this app (see
         // ConversationColumns.accountNumber) -- the daemon's ACCOUNT_DIRS.
-        val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7", "claude9", "claude-ksr")
+        val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7", "claude-ksr", "claude9")
         var selected = 0
         val acctButtons = mutableListOf<Button>()
         fun restyle() {
