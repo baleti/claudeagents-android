@@ -476,7 +476,7 @@ class MainActivity : Activity() {
 
         // Same dir_key spelling as everywhere else in this app (see
         // ConversationColumns.accountNumber) -- the daemon's ACCOUNT_DIRS.
-        val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7", "claude-ksr", "claude9")
+        val accountKeys = listOf("claude", "claude2", "claude3", "claude4", "claude5", "claude6", "claude7", "claude9", "claude-ksr")
         var selected = 0
         val acctButtons = mutableListOf<Button>()
         fun restyle() {
@@ -486,7 +486,7 @@ class MainActivity : Activity() {
         }
         accountKeys.forEachIndexed { i, _ ->
             val b = Button(this)
-            b.text = (i + 1).toString()
+            b.text = ConversationColumns.accountNumber(accountKeys[i])
             b.isAllCaps = false
             b.setTypeface(null, Typeface.BOLD)
             b.setTextColor(Theme.onPrimary)

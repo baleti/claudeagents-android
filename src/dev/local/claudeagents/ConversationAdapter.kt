@@ -38,7 +38,7 @@ object ConversationColumns {
         "claude5" -> "5"
         "claude6" -> "6"
         "claude7" -> "7"
-        "claude8", "claude-ksr" -> "8"
+        "claude-ksr" -> "ksr"
         "claude9" -> "9"
         // Genuinely unrecoverable, not a bug: ~57 of this machine's oldest
         // conversations predate the "bridge-session" transcript line the
