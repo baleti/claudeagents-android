@@ -523,7 +523,7 @@ async function renderNewAccounts(){
  const wk=a=>{const u=us[a.dir_key]||us[accKey(a.dir_key)];return u&&typeof u.weekly_pct==="number"?u.weekly_pct:101};
  let best=0;accounts.forEach((a,i)=>{if(wk(a)<wk(accounts[best]))best=i});
  $("nAcc").innerHTML=accounts.map((a,i)=>{const u=us[a.dir_key]||us[accKey(a.dir_key)];
-  return `<label class="nacc${u&&u.stale?" st":""}"><input type="radio" name="nacc" value="${esc(a.dir_key)}"${i===best?" checked":""}><span class="ni">${esc(a.dir_key)}</span><span class="nu">${u?part("session",u.session_pct,u.session_resets_at)+" &nbsp; "+part("weekly",u.weekly_pct,u.weekly_resets_at):""}</span></label>`}).join("")}
+  return `<label class="nacc${u&&u.stale?" st":""}"><input type="radio" name="nacc" value="${esc(a.dir_key)}"${i===best?" checked":""}><span class="ni">${esc(a.dir_key==="claude-ksr"?"ksr":a.dir_key)}</span><span class="nu">${u?part("session",u.session_pct,u.session_resets_at)+" &nbsp; "+part("weekly",u.weekly_pct,u.weekly_resets_at):""}</span></label>`}).join("")}
 // New chat / Ctrl+N: no dialog, starts at once on the account with the most headroom (its tighter limit: lower of 5-hour and weekly free)
 async function bestAccount(){let us={};try{const u=await api("/usage");for(const a of u.accounts||[])us[accKey(a.account)]=a}catch(e){}
  // round robin among healthy accounts: every account with a reading and >=15% free (tighter of 5-hour/weekly) is a candidate;

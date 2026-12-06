@@ -71,7 +71,7 @@ BIND_IP = _env_or_fatal("CLAUDE_AGENTS_BIND_IP")
 PORT = int(os.environ.get("CLAUDE_AGENTS_PORT", "8790"))
 ALLOWED_SUBNET = ipaddress.ip_network(_env_or_fatal("CLAUDE_AGENTS_ALLOWED_SUBNET"))
 
-ACCOUNT_DIRS = {"claude": HOME / ".claude", "claude2": HOME / ".claude2", "claude3": HOME / ".claude3", "claude4": HOME / ".claude4", "claude5": HOME / ".claude5", "claude6": HOME / ".claude6", "claude7": HOME / ".claude7", "claude9": HOME / ".claude9", "claude-ksr": HOME / ".claude-ksr"}
+ACCOUNT_DIRS = {"claude": HOME / ".claude", "claude2": HOME / ".claude2", "claude3": HOME / ".claude3", "claude4": HOME / ".claude4", "claude5": HOME / ".claude5", "claude6": HOME / ".claude6", "claude7": HOME / ".claude7", "claude-ksr": HOME / ".claude-ksr", "claude9": HOME / ".claude9"}
 # Accounts 2-7 symlink projects/ to ~/.claude/projects; any with their own
 # real directory, so every distinct one is read (primary first).
 PROJECTS_DIRS = []
@@ -183,7 +183,7 @@ def build_account_map():
         if uuid:
             m[uuid] = {
                 "dir_key": key,
-                "label": "claude1" if key == "claude" else key,  # account number, not the user name (email stays in "email")
+                "label": "claude1" if key == "claude" else "ksr" if key == "claude-ksr" else key,  # account number, not the user name (email stays in "email")
                 "email": oa.get("emailAddress"),
             }
     return m
@@ -2868,7 +2868,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ip = self.client_address[0]
 
         if path == "/api/v1/accounts":
-            out = [{"dir_key": v["dir_key"], "label": v["label"], "email": v["email"]} for v in ACCOUNT_MAP.values()]
+            by_key = {v["dir_key"]: v for v in ACCOUNT_MAP.values()}
+            # every configured account, in ACCOUNT_DIRS order (claude7, ksr, claude9), even one whose .claude.json has no oauthAccount yet
+            out = [{"dir_key": k, "label": by_key.get(k, {}).get("label") or ("claude1" if k == "claude" else "ksr" if k == "claude-ksr" else k),
+                    "email": by_key.get(k, {}).get("email")} for k in ACCOUNT_DIRS]
             return self._ok(out)
 
         if path == "/api/v1/usage":
