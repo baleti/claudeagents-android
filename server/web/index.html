@@ -397,10 +397,12 @@ async function send(){
   const box=$("msgs");box.appendChild(pb);box.scrollTop=box.scrollHeight}
  try{
   if(batch.length){
-   for(let i=0;i<batch.length;i++){const f=batch[i].file,last=i==batch.length-1;
+   const files=[];
+   for(let i=0;i<batch.length;i++){const f=batch[i].file;
     const ext=(f.type.split("/")[1]||"png").replace("jpeg","jpg").replace(/[^a-z0-9]/gi,"");
-    await api(`/conversations/${cur.id}/attachments`,{method:"POST",body:JSON.stringify({filename:f.name&&f.name!=="image.png"?f.name:`pasted-${Date.now()}-${i+1}.${ext}`,mime_type:f.type,data_base64:await b64(f),caption:last?t:"",id:mid()})});
-    URL.revokeObjectURL(batch[i].url)}}
+    files.push({filename:f.name&&f.name!=="image.png"?f.name:`pasted-${Date.now()}-${i+1}.${ext}`,mime_type:f.type,data_base64:await b64(f)})}
+   await api(`/conversations/${cur.id}/attachments`,{method:"POST",body:JSON.stringify({files,caption:t,id:mid()})});   // all images in ONE message
+   batch.forEach(x=>URL.revokeObjectURL(x.url))}
   else{const id=cur.id,r=await api(`/conversations/${id}/send`,{method:"POST",body:JSON.stringify({text:t,id:mid()})});
    if(r&&r.exited){if(pb)pb.remove();toast("Session exited");markExited(id);if(cur&&cur.id===id)$("back").onclick()}
    else if(r&&r.exited===false)throw new Error("could not send /exit")}}

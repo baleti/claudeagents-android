@@ -42,6 +42,7 @@ DELIVERED_FILE = CONFIG_DIR / "delivered.json"
 LOG_FILE = CONFIG_DIR / "daemon.log"
 UPLOADS_DIR = CONFIG_DIR / "uploads"
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25MB -- images and small files; not meant for video
+MAX_UPLOAD_FILES = 10  # per message
 UPLOAD_RATE_LIMIT = 10  # per 60s window, tighter than plain /send (bigger payloads, disk writes)
 UPLOAD_RETENTION_SEC = 30 * 86400  # sweep uploads older than this (see prune_old_uploads)
 PROJECTS_DIR = HOME / ".claude" / "projects"
@@ -3282,31 +3283,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # against that inflated ceiling; the decoded-bytes size is
             # re-checked below regardless (a malformed/truncated encoding
             # could still slip a bigger payload past this first gate).
-            if length <= 0 or length > int(MAX_UPLOAD_BYTES * 4 / 3) + 4096:
+            if length <= 0 or length > int(MAX_UPLOAD_BYTES * 4 / 3) * MAX_UPLOAD_FILES + 4096:
                 return self._reject(400, "bad request")
             try:
                 body = json.loads(self.rfile.read(length))
             except Exception:
                 return self._reject(400, "bad json")
-            filename = body.get("filename")
-            mime_type = body.get("mime_type")
-            data_b64 = body.get("data_base64")
+            # one file (legacy: filename/mime_type/data_base64 at top level) or several in "files" -> ONE message
+            items = body.get("files") if isinstance(body.get("files"), list) else [body]
+            if not items or len(items) > MAX_UPLOAD_FILES:
+                return self._reject(400, "bad files")
             caption = body.get("caption") or ""
-            if not isinstance(filename, str) or not filename.strip():
-                return self._reject(400, "missing filename")
-            if not isinstance(mime_type, str) or not mime_type.strip():
-                return self._reject(400, "missing mime_type")
-            if not isinstance(data_b64, str) or not data_b64:
-                return self._reject(400, "missing data_base64")
             if not isinstance(caption, str):
                 return self._reject(400, "bad caption")
             caption = caption[:2000]
-            try:
-                data = base64.b64decode(data_b64, validate=True)
-            except Exception:
-                return self._reject(400, "bad base64")
-            if len(data) == 0 or len(data) > MAX_UPLOAD_BYTES:
-                return self._reject(400, "file too large or empty")
+            decoded = []
+            for it in items:
+                if not isinstance(it, dict):
+                    return self._reject(400, "bad files")
+                filename, mime_type, data_b64 = it.get("filename"), it.get("mime_type"), it.get("data_base64")
+                if not isinstance(filename, str) or not filename.strip():
+                    return self._reject(400, "missing filename")
+                if not isinstance(mime_type, str) or not mime_type.strip():
+                    return self._reject(400, "missing mime_type")
+                if not isinstance(data_b64, str) or not data_b64:
+                    return self._reject(400, "missing data_base64")
+                try:
+                    data = base64.b64decode(data_b64, validate=True)
+                except Exception:
+                    return self._reject(400, "bad base64")
+                if len(data) == 0 or len(data) > MAX_UPLOAD_BYTES:
+                    return self._reject(400, "file too large or empty")
+                decoded.append((filename, mime_type, data))
             msg_id = body.get("id")
             if not (isinstance(msg_id, str) and msg_id):
                 msg_id = None
@@ -3317,17 +3325,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     replay = dict(replay)
                     replay["replayed"] = True
                     return self._ok(replay)
-            try:
-                attachment_id, stored_mime = save_attachment(session_id, filename, mime_type, data)
-            except Exception as e:
-                log(f"upload: failed to store attachment for {session_id} from {ip}: {e}")
-                return self._reject(500, "failed to store attachment")
-            kind = "image" if stored_mime.startswith("image/") else "file"
-            ref_text = f"[{kind} attached: {UPLOADS_DIR / attachment_id}, original name: {filename}, {len(data)} bytes]"
+            refs, ids = [], []
+            for filename, mime_type, data in decoded:
+                try:
+                    attachment_id, stored_mime = save_attachment(session_id, filename, mime_type, data)
+                except Exception as e:
+                    log(f"upload: failed to store attachment for {session_id} from {ip}: {e}")
+                    return self._reject(500, "failed to store attachment")
+                kind = "image" if stored_mime.startswith("image/") else "file"
+                refs.append(f"[{kind} attached: {UPLOADS_DIR / attachment_id}, original name: {filename}, {len(data)} bytes]")
+                ids.append(attachment_id)
+            ref_text = "\n".join(refs)
             if caption.strip():
                 ref_text += f"\n{caption}"
             result = deliver_text_to_conversation(session_id, ref_text, msg_id, ip, log_prefix="upload")
-            result["attachment_id"] = attachment_id
+            result["attachment_id"] = ids[0]
+            result["attachment_ids"] = ids
             return self._ok(result)
 
         log(f"404 {ip} POST {path}")
