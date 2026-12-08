@@ -1868,6 +1868,13 @@ def active_prompts(path, session_id):
     return out
 
 
+_CLIENT_NOTE_RE = re.compile(r"^\[client:[^\]]*\]\s*")
+
+
+def _strip_client_note(t):
+    return _CLIENT_NOTE_RE.sub("", t or "")
+
+
 def _norm(t):
     return " ".join((t or "").split())
 
@@ -1991,15 +1998,39 @@ def rewind_start(session_id, line_no):
                     break
             if not opened:
                 return None, "rewind menu didn't open as expected - aborted"
-            for _ in range(ups):
+            def _cursor_text():
+                scr = _pane_text(pane)
+                cur = next((l for l in scr.split("\n") if l.strip().startswith("\u276f")), "")
+                return _strip_client_note(_norm(cur.strip().lstrip("\u276f")))
+            want_k = _strip_client_note(want)
+            n = min(len(want_k), 25)
+
+            def _cursor_matches():
+                ct = _cursor_text()
+                return bool(ct) and bool(n) and want_k[:n] == ct[:n]
+            # Walk Up one prompt at a time, checking the cursor each step, rather than
+            # trusting a blind count: queued / injected prompts can make our count and
+            # the TUI's list disagree. Prefer the expected step; accept a nearby match.
+            matches = []
+            step = 0
+            while step < ups + 3:
                 _tmux_keys(pane, "Up")
-                time.sleep(0.12)
-            time.sleep(0.2)
-            screen = _pane_text(pane)
-            cursor = next((l for l in screen.split("\n") if l.strip().startswith("❯")), "")
-            ctext = _norm(cursor.strip().lstrip("❯"))
-            n = min(len(want), 25)
-            if not ctext or want[:n] != ctext[:n]:
+                step += 1
+                time.sleep(0.15)
+                if _cursor_matches():
+                    matches.append(step)
+                    if step == ups:
+                        break
+            if not matches:
+                _rewind_abort(pane)
+                return None, "couldn't find that message in the rewind menu - aborted"
+            found = min(matches, key=lambda m: (abs(m - ups), m))
+            if found != ups:
+                log(f"rewind_start: cursor matched at step {found}, expected {ups} (prompt-list drift)")
+            for _ in range(step - found):
+                _tmux_keys(pane, "Down")
+                time.sleep(0.15)
+            if not _cursor_matches():
                 _rewind_abort(pane)
                 return None, "picker cursor isn't on the expected message - aborted"
             _tmux_keys(pane, "Enter")
@@ -2012,9 +2043,9 @@ def rewind_start(session_id, line_no):
             if not parsed or not parsed["options"]:
                 _rewind_abort(pane)
                 return None, "confirm screen didn't appear as expected - aborted"
-            q = parsed["quoted"]
-            m = min(len(want), len(q), 40)
-            if m == 0 or want[:m] != q[:m]:
+            q = _strip_client_note(parsed["quoted"])
+            m = min(len(want_k), len(q), 40)
+            if m == 0 or want_k[:m] != q[:m]:
                 _rewind_abort(pane)
                 return None, "TUI is on a different message than expected - aborted"
             if parsed["age"] and target[3]:
