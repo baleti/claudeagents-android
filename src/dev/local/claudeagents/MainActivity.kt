@@ -108,7 +108,16 @@ class MainActivity : Activity() {
             syncingNow = false
             syncSpinner?.visibility = View.GONE
             updateSyncStatusLabel()
-            refreshList()
+            // Row order only changes on an explicit pull-to-refresh or when
+            // the screen is (re)opened; a sync landing while the user is
+            // looking at the list just updates rows in place, so rows never
+            // jump under their finger (reported 2026-12-09).
+            if (fullRefreshPending) {
+                fullRefreshPending = false
+                refreshList()
+            } else {
+                refreshListKeepOrder()
+            }
             hidePullIndicator()
         }
     }
@@ -938,7 +947,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private var fullRefreshPending = false
+
     private fun manualRefresh() {
+        fullRefreshPending = true
         SyncJobService.scheduleImmediate(this)
     }
 
@@ -973,6 +985,17 @@ class MainActivity : Activity() {
         (ago.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
         row.addView(ago)
         return row
+    }
+
+    // Update the already-shown rows with fresh data but keep their order;
+    // new conversations wait for the next full refresh, gone ones stay
+    // until then too (no row shifts while the screen is in use).
+    private fun refreshListKeepOrder() {
+        adapter ?: return
+        val fresh = db.listConversations().filter { it.isLive }.associateBy { it.id }
+        if (allConversations.isEmpty()) { refreshList(); return }
+        allConversations = allConversations.map { fresh[it.id] ?: it }
+        applyFilter()
     }
 
     private fun refreshList() {
