@@ -29,6 +29,7 @@ import time
 import urllib.parse
 import uuid as uuid_mod
 import zlib
+from array import array
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -308,33 +309,54 @@ def cwd_to_project_dir(cwd, dir_key=None):
     return PROJECTS_DIR / name
 
 
+_owner_scan_state = {}  # path -> {"off": int, "owner": str|None, "bridge": str|None}
+
+
 def owner_account_uuid_of_jsonl(path):
     # Preferred: the "session-owner" line Claude Code writes at the top when a
     # session is created (the account that really owns it). Fallback: the first
     # "bridge-session" owner. That one is appended later and can name whatever
     # account a RESUME ran under, so it is only a fallback. Neither is reliably
     # in the first few lines, so scan the file, json-parsing only marker lines.
-    bridge = None
+    #
+    # This runs for every live session on every 5s scan tick, and transcripts
+    # reach 100+ MB, so the scan is incremental: per-path state remembers the
+    # byte offset already covered (only complete lines) and later calls read
+    # just the appended bytes. A found session-owner is final.
+    key = str(path)
+    st = _owner_scan_state.get(key)
+    if st is None:
+        st = _owner_scan_state[key] = {"off": 0, "owner": None, "bridge": None}
+    if st["owner"]:
+        return st["owner"]
     try:
-        with open(path, "r", errors="ignore") as f:
-            for line in f:
-                if '"session-owner"' in line:
-                    kind, key = "session-owner", "accountUuid"
-                elif bridge is None and '"bridge-session"' in line:
-                    kind, key = "bridge-session", "ownerAccountUuid"
+        if os.path.getsize(path) < st["off"]:  # truncated/rewritten
+            st.update(off=0, owner=None, bridge=None)
+        with open(path, "rb") as f:
+            f.seek(st["off"])
+            while True:
+                line = f.readline()
+                if not line or not line.endswith(b"\n"):
+                    break  # EOF or partial trailing line: pick up next tick
+                st["off"] += len(line)
+                if b'"session-owner"' in line:
+                    kind, k = "session-owner", "accountUuid"
+                elif st["bridge"] is None and b'"bridge-session"' in line:
+                    kind, k = "bridge-session", "ownerAccountUuid"
                 else:
                     continue
                 try:
                     d = json.loads(line)
                 except Exception:
                     continue
-                if d.get("type") == kind and d.get(key):
+                if d.get("type") == kind and d.get(k):
                     if kind == "session-owner":
-                        return d[key]
-                    bridge = d[key]
+                        st["owner"] = d[k]
+                        return st["owner"]
+                    st["bridge"] = d[k]
     except Exception:
         pass
-    return bridge
+    return st["bridge"]
 
 
 def account_dir_key_of_session(session_id):
@@ -671,14 +693,28 @@ def clear_input_box(pane_target, max_presses=80):
     """Empties Claude's input box. Ctrl+U deletes just one line at a time in
     a multi-line prompt, so repeat until the whole box reads empty. Only
     call when anything in the box is known to be unwanted (e.g. the prompt
-    the TUI puts back after a rewind). Returns True if the box is empty."""
-    for _ in range(max_presses):
+    the TUI puts back after a rewind). Returns True if the box is empty.
+    A pane left in tmux copy mode swallows the keys (Ctrl+U would scroll),
+    and a momentarily unreadable box (mid-redraw) is retried, not fatal."""
+    try:
+        if subprocess.run(["tmux", "display-message", "-p", "-t", pane_target, "#{pane_in_mode}"],
+                          capture_output=True, text=True, timeout=5).stdout.strip() == "1":
+            subprocess.run(["tmux", "send-keys", "-t", pane_target, "-X", "cancel"], timeout=5)
+    except Exception:
+        pass
+    unreadable = 0
+    for n in range(max_presses):
         text = _input_box_all_text(pane_target)
         if text is None:
-            return False
+            unreadable += 1
+            if unreadable > 10:
+                return False
+            time.sleep(0.15)
+            continue
         if not text:
             return True
-        _tmux_keys(pane_target, "C-u")
+        # every 5th stubborn round also try select-to-line-start + kill (C-a C-k)
+        _tmux_keys(pane_target, "C-a", "C-k") if n and n % 5 == 0 else _tmux_keys(pane_target, "C-u")
         time.sleep(0.08)
     return _input_box_all_text(pane_target) == ""
 
@@ -1984,7 +2020,8 @@ def rewind_start(session_id, line_no):
             return None, "can't read the input box"
         if box and not clear_input_box(pane):
             # whatever was typed is discarded on purpose: restoring wins over an unsent draft
-            return None, "couldn't clear the input box"
+            log(f"rewind_start: clear failed, pane tail: {_pane_text(pane).rstrip().splitlines()[-6:]!r}")
+            return None, "couldn't clear the input box (the session may be frozen or not reading input - unfreeze it or clear the draft, then retry)"
         opened = False
         try:
             _tmux_keys(pane, "Escape")
@@ -2422,6 +2459,10 @@ def parse_iso_ts(ts):
         return None
 
 
+_stats_lock = threading.Lock()
+_stats_state = {}
+
+
 def scan_transcript_stats(path):
     """(line_count, last_message_epoch, context_tokens, real_messages).
     real_messages is the count of actual user/assistant lines -- used by
@@ -2457,51 +2498,52 @@ def scan_transcript_stats(path):
     quickshell panel's TKNS column), captured here in the same forward pass
     rather than a second tail-window read of the file, since this loop
     already walks every line anyway."""
-    n = 0
-    real_messages = 0
-    last_ts = None
-    context_tokens = None
-    ai_title = None
-    with open(path, "r", errors="ignore") as f:
-        for line in f:
-            n += 1
-            try:
-                d = json.loads(line)
-            except Exception:
-                continue
-            if d.get("type") in ("user", "assistant"):
-                real_messages += 1
-                ts = d.get("timestamp")
-                if ts:
-                    last_ts = ts
-            if d.get("type") == "assistant":
-                usage = (d.get("message") or {}).get("usage")
-                if usage:
-                    context_tokens = (
-                        (usage.get("input_tokens") or 0)
-                        + (usage.get("cache_creation_input_tokens") or 0)
-                        + (usage.get("cache_read_input_tokens") or 0)
-                    )
-            # Claude Code's own title for this session, written straight
-            # into the transcript once it has enough context to generate
-            # one (this is the exact same field the desktop's claude-history
-            # tool reads for tmux pane titles / the ctrl+alt+c quickshell
-            # panel -- see that tool's parse_session()). Reading it here
-            # directly, in the same forward pass this function already
-            # does, instead of only through load_history_titles()'s copy
-            # of claude-history's own cache (below) -- that cache is only
-            # ever refreshed when someone launches claude-history
-            # interactively on the desktop, so a conversation this app
-            # shows could sit with a stale first-message fallback for
-            # hours after Claude Code itself had already titled it.
-            # Confirmed live 2026-09-10 as the cause of a reported
-            # inconsistency ("some just seem like first messages... we
-            # need to keep them in sync"). A later ai-title line overwrites
-            # an earlier one, matching claude-history's own "last one wins"
-            # behavior.
-            if d.get("type") == "ai-title":
-                ai_title = d.get("aiTitle") or ai_title
-    return n, (parse_iso_ts(last_ts) if last_ts else None), context_tokens, real_messages, ai_title
+    # Incremental: transcripts reach 100+ MB and this runs on every change of
+    # an active session (every /stream poll), so a per-path cursor remembers
+    # the totals up to the last complete line and only appended bytes are
+    # parsed. A truncated/replaced file restarts from zero.
+    key = str(path)
+    with _stats_lock:
+        st = _stats_state.get(key)
+        size = os.path.getsize(path)
+        if st is None or size < st["off"]:
+            st = {"off": 0, "n": 0, "real": 0, "last_ts": None, "ctx": None, "title": None}
+            _stats_state[key] = st
+        tail_partial = 0
+        if size > st["off"]:
+            with open(path, "rb") as f:
+                f.seek(st["off"])
+                data = f.read(size - st["off"])
+            end = data.rfind(b"\n") + 1
+            for line in data[:end].split(b"\n")[:-1]:
+                st["n"] += 1
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                t = d.get("type")
+                if t in ("user", "assistant"):
+                    st["real"] += 1
+                    ts = d.get("timestamp")
+                    if ts:
+                        st["last_ts"] = ts
+                if t == "assistant":
+                    usage = (d.get("message") or {}).get("usage")
+                    if usage:
+                        st["ctx"] = (
+                            (usage.get("input_tokens") or 0)
+                            + (usage.get("cache_creation_input_tokens") or 0)
+                            + (usage.get("cache_read_input_tokens") or 0)
+                        )
+                # Claude Code's own title (see claude-history's parse_session);
+                # a later ai-title line overwrites an earlier one.
+                if t == "ai-title":
+                    st["title"] = d.get("aiTitle") or st["title"]
+            st["off"] += end
+            if data[end:].strip():
+                tail_partial = 1  # unfinished last line still counts as a line
+        return (st["n"] + tail_partial, (parse_iso_ts(st["last_ts"]) if st["last_ts"] else None),
+                st["ctx"], st["real"], st["title"])
 
 
 HISTORY_CACHE_PATH = HOME / ".cache" / "claude-history-parse-cache.json"
@@ -2642,16 +2684,62 @@ def find_conversation_path(session_id):
     return PROJECTS_DIR_glob_by_id(session_id)
 
 
+_lineidx_lock = threading.Lock()
+_lineidx = {}  # path -> {"off": byte end of last complete line, "starts": array of line start offsets}
+
+
+def _line_starts(path):
+    """Incrementally maintained byte offset of the start of every complete line,
+    so a `since` cursor can seek instead of re-reading the file from line 0."""
+    key = str(path)
+    with _lineidx_lock:
+        size = os.path.getsize(path)
+        ix = _lineidx.get(key)
+        if ix is None or size < ix["off"]:
+            ix = {"off": 0, "starts": array("Q")}
+            _lineidx[key] = ix
+        if size > ix["off"]:
+            base = ix["off"]
+            buf = b""
+            starts = ix["starts"]
+            with open(path, "rb") as f:
+                f.seek(base)
+                remaining = size - base
+                while remaining > 0:
+                    chunk = f.read(min(8 << 20, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    buf += chunk
+                    i = 0
+                    while True:
+                        j = buf.find(b"\n", i)
+                        if j < 0:
+                            break
+                        starts.append(base + i)
+                        i = j + 1
+                    base += i
+                    buf = buf[i:]
+            ix["off"] = base
+        return ix["starts"], ix["off"]
+
+
 def read_messages_since(path, since_line, session_id=None):
     out = []
     dead = transcript_dead_lines(path, session_id or Path(path).stem)
-    with open(path, "r", errors="ignore") as f:
-        for i, line in enumerate(f):
-            if i < since_line or i in dead:
-                continue
-            m = parse_transcript_line(line, i)
-            if m:
-                out.append(m)
+    starts, end = _line_starts(path)
+    since_line = max(0, since_line)
+    if since_line >= len(starts):
+        return out
+    with open(path, "rb") as f:
+        f.seek(starts[since_line])
+        data = f.read(end - starts[since_line])
+    for i, raw in enumerate(data.split(b"\n")[:-1], start=since_line):
+        if i in dead:
+            continue
+        m = parse_transcript_line(raw.decode("utf-8", "ignore"), i)
+        if m:
+            out.append(m)
     return out
 
 
