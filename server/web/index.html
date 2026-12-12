@@ -23,7 +23,7 @@ header h1{font-size:16px;font-weight:600;margin:0;flex:1;white-space:nowrap;over
 header .sub{font-size:12px;font-weight:400;color:var(--mut)}
 .tags{margin-top:3px;font-size:12px;font-weight:400;color:var(--mut);white-space:normal;line-height:1.4}
 .tags .tag{cursor:pointer}.tags .tag:hover{text-decoration:underline}
-.tags{display:flex;align-items:flex-start}.tagtx{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.tagic{display:inline-flex;margin:1px 5px 0 0;flex:none;cursor:pointer;opacity:.7}.tagic:hover{opacity:1}.tagic svg{width:13px;height:13px}
+.tags{display:flex;align-items:flex-start}.tagtx{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.tagtx.col{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}.tagic{display:inline-flex;margin:1px 5px 0 0;flex:none;cursor:pointer;opacity:.7}.tagic:hover{opacity:1}.tagic svg{width:13px;height:13px}
 .tagin{resize:none;overflow:hidden;flex:1;min-width:0;font:inherit;line-height:1.4;color:var(--txt);background:transparent;border:0;border-bottom:1px solid var(--line);outline:0;padding:0;max-width:340px}
 .tagin:focus{border-color:var(--accent,var(--inpl))}
 .rtags{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -355,9 +355,12 @@ function focusInp(){const i=$("inp");if(!i||i.disabled||!document.body.classList
 addEventListener("focus",()=>setTimeout(focusInp,0));document.addEventListener("visibilitychange",()=>{if(!document.hidden)setTimeout(focusInp,0)});
 const TAGSVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
 function setTabTitle(){const t=cur&&(cur.tags||[]).join(", ");document.title=t?"Chat - "+t:"Chat"}
+let TAGS_COL=localStorage.getItem("tagsCol")==="1";   // collapsed: only the first line of the tags, with an ellipsis when more follow
 function renderTags(){setTabTitle();const el=$("ctg");if(!el)return;el.innerHTML="";if(!cur)return;
- const a=document.createElement("span");a.className="tagic";a.innerHTML=TAGSVG;a.title="Edit tags";a.onclick=editTags;el.appendChild(a);
- const w=document.createElement("span");w.className="tag tagtx";w.textContent=cur.tags_text||"";w.title="Click to edit tags";w.onclick=editTags;el.appendChild(w)}
+ const a=document.createElement("span");a.className="tagic";a.innerHTML=TAGSVG;a.title=TAGS_COL?"Show all tag lines":"Collapse tags to one line";
+ a.onclick=()=>{TAGS_COL=!TAGS_COL;try{localStorage.setItem("tagsCol",TAGS_COL?"1":"0")}catch(e){}renderTags()};el.appendChild(a);
+ const ls=(cur.tags_text||"").split("\n"),w=document.createElement("span");w.className="tag tagtx"+(TAGS_COL?" col":"");
+ w.textContent=TAGS_COL?ls[0]+(ls.length>1?" …":""):ls.join("\n");w.title="Click to edit tags";w.onclick=editTags;el.appendChild(w)}
 function editTags(){if(!cur||$("ctg").querySelector("textarea"))return;const el=$("ctg"),id=cur.id;el.innerHTML="";const ic=document.createElement("span");ic.className="tagic";ic.innerHTML=TAGSVG;el.appendChild(ic);
  const i=document.createElement("textarea");i.rows=1;i.className="tagin";i.value=cur.tags_text||"";i.placeholder="tags, comma separated";el.appendChild(i);const fit=()=>{i.style.height="auto";i.style.height=i.scrollHeight+"px"};i.oninput=fit;i.focus();i.select();fit();
  let done=false;
