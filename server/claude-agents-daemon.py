@@ -2674,8 +2674,42 @@ def list_conversations(account_filter=None):
         x = cm.get(m["id"])
         if x:
             m["msgs"], m["cwd"] = x.get("msgs"), x.get("cwd")
+    tg = tags_load()
+    for m in out:
+        m["tags"] = tg.get(m["id"]) or []
     out.sort(key=lambda m: m["mtime"], reverse=True)
     return out
+
+
+TAGS_FILE = CONFIG_DIR / "tags.json"   # session_id -> [tag, ...], user-defined labels shown under the title
+_tags_lock = threading.Lock()
+
+
+def tags_load():
+    try:
+        d = json.loads(TAGS_FILE.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def tags_set(session_id, tags):
+    clean = []
+    for t in tags if isinstance(tags, list) else []:
+        t = re.sub(r"\s+", " ", str(t)).strip()[:40]
+        if t and t.lower() not in [c.lower() for c in clean]:
+            clean.append(t)
+    clean = clean[:20]
+    with _tags_lock:
+        d = tags_load()
+        if clean:
+            d[session_id] = clean
+        else:
+            d.pop(session_id, None)
+        tmp = TAGS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d))
+        tmp.replace(TAGS_FILE)
+    return clean
 
 
 def find_conversation_path(session_id):
@@ -3258,6 +3292,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not ok:
                 return self._reject(409, err or "failed")
             return self._ok({"ok": True})
+
+        m = re.match(r"^/api/v1/conversations/([0-9a-fA-F-]{36})/tags$", path)
+        if m:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 10_000:
+                return self._reject(400, "bad request")
+            try:
+                body = json.loads(self.rfile.read(length))
+            except Exception:
+                return self._reject(400, "bad json")
+            return self._ok({"tags": tags_set(m.group(1), body.get("tags"))})
 
         m = re.match(r"^/api/v1/conversations/([0-9a-fA-F-]{36})/exit$", path)
         if m:
