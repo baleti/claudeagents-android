@@ -59,7 +59,7 @@ private class NonDestructiveErrorHandler : DatabaseErrorHandler {
 // never typed into an archived conversation, since that flow didn't exist
 // yet.
 class Db private constructor(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "claudeagents.db", null, 9, NonDestructiveErrorHandler()
+    context.applicationContext, "claudeagents.db", null, 10, NonDestructiveErrorHandler()
 ) {
     init {
         // WAL mode: readers (the poll thread, sync, list queries) never
@@ -114,7 +114,8 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
                 live_pane TEXT,
                 live_status TEXT,
                 msgs INTEGER,
-                cwd TEXT
+                cwd TEXT,
+                tags TEXT
             )"""
         )
         db.execSQL(
@@ -237,6 +238,7 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
             put("live_status", if (closing) null else c.liveStatus)
             if (c.msgs != null) put("msgs", c.msgs) else putNull("msgs")
             put("cwd", c.cwd)
+            put("tags", c.tags)
         }
         writableDatabase.insertWithOnConflict("conversations", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -247,7 +249,7 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
     // into has since ended (see ChatActivity's outbox status computation).
     fun getConversation(id: String): ConversationRow? {
         readableDatabase.rawQuery(
-            "SELECT id, account, account_label, title, mtime, line_count, tokens, live_pane, live_status, msgs, cwd FROM conversations WHERE id = ?",
+            "SELECT id, account, account_label, title, mtime, line_count, tokens, live_pane, live_status, msgs, cwd, tags FROM conversations WHERE id = ?",
             arrayOf(id)
         ).use {
             if (!it.moveToFirst()) return null
@@ -262,7 +264,8 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
                 livePane = it.getString(7),
                 liveStatus = it.getString(8),
                 msgs = if (it.isNull(9)) null else it.getInt(9),
-                cwd = it.getString(10)
+                cwd = it.getString(10),
+                tags = it.getString(11)
             )
         }
     }
@@ -270,7 +273,7 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
     fun listConversations(): List<ConversationRow> {
         val out = mutableListOf<ConversationRow>()
         val cur = readableDatabase.rawQuery(
-            "SELECT id, account, account_label, title, mtime, line_count, tokens, live_pane, live_status, msgs, cwd FROM conversations ORDER BY mtime DESC",
+            "SELECT id, account, account_label, title, mtime, line_count, tokens, live_pane, live_status, msgs, cwd, tags FROM conversations ORDER BY mtime DESC",
             null
         )
         cur.use {
@@ -287,7 +290,8 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(
                         livePane = it.getString(7),
                         liveStatus = it.getString(8),
                 msgs = if (it.isNull(9)) null else it.getInt(9),
-                cwd = it.getString(10)
+                cwd = it.getString(10),
+                tags = it.getString(11)
                     )
                 )
             }

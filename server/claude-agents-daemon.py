@@ -2676,7 +2676,8 @@ def list_conversations(account_filter=None):
             m["msgs"], m["cwd"] = x.get("msgs"), x.get("cwd")
     tg = tags_load()
     for m in out:
-        m["tags"] = tg.get(m["id"]) or []
+        tx = tags_norm(tg.get(m["id"]))
+        m["tags_text"], m["tags"] = tx, tags_flat(tx)
     out.sort(key=lambda m: m["mtime"], reverse=True)
     return out
 
@@ -2693,23 +2694,39 @@ def tags_load():
         return {}
 
 
-def tags_set(session_id, tags):
-    clean = []
-    for t in tags if isinstance(tags, list) else []:
-        t = re.sub(r"\s+", " ", str(t)).strip()[:40]
-        if t and t.lower() not in [c.lower() for c in clean]:
-            clean.append(t)
-    clean = clean[:20]
+def tags_norm(v):
+    """Tag text, one line per line the user typed, tags comma separated within a line. A legacy list is one line."""
+    if isinstance(v, list):
+        v = ", ".join(str(x) for x in v)
+    lines, seen = [], set()
+    for ln in str(v or "").split("\n")[:10]:
+        row = []
+        for t in ln.split(","):
+            t = re.sub(r"\s+", " ", t).strip()[:40]
+            if t and t.lower() not in seen and len(seen) < 20:
+                seen.add(t.lower())
+                row.append(t)
+        if row:
+            lines.append(", ".join(row))
+    return "\n".join(lines)
+
+
+def tags_flat(text):
+    return [t.strip() for t in re.split(r"[,\n]", text or "") if t.strip()]
+
+
+def tags_set(session_id, v):
+    text = tags_norm(v)
     with _tags_lock:
         d = tags_load()
-        if clean:
-            d[session_id] = clean
+        if text:
+            d[session_id] = text
         else:
             d.pop(session_id, None)
         tmp = TAGS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(d))
         tmp.replace(TAGS_FILE)
-    return clean
+    return text
 
 
 def find_conversation_path(session_id):
@@ -3302,7 +3319,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length))
             except Exception:
                 return self._reject(400, "bad json")
-            return self._ok({"tags": tags_set(m.group(1), body.get("tags"))})
+            tx = tags_set(m.group(1), body["text"] if "text" in body else body.get("tags"))
+            return self._ok({"tags": tags_flat(tx), "tags_text": tx})
 
         m = re.match(r"^/api/v1/conversations/([0-9a-fA-F-]{36})/exit$", path)
         if m:

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#212121">
-<title>Claude Agents</title>
+<title>Chat</title>
 <style>
 :root{--bg:#fff;--panel:#f9f9f9;--line:rgba(0,0,0,.1);--txt:#212121;--mut:#6b6b6b;--me:#f4f4f4;--them:transparent;--acc:#10a37f;--sel:#ececec;--tool:#f7f7f8;--err:#fee2e2;--inp:#fff;--inpl:rgba(0,0,0,.12);--sendbg:#0d0d0d;--sendfg:#fff;--code:#f4f4f4;--shadow:0 0 0 1px rgba(0,0,0,.02),0 2px 12px rgba(0,0,0,.06)}
 @media(prefers-color-scheme:dark){:root{--bg:#212121;--panel:#171717;--line:rgba(217,217,227,.1);--txt:#ececec;--mut:#9b9b9b;--me:#2f2f2f;--sel:#2f2f2f;--tool:#2a2a2a;--err:#4a1f1f;--inp:#2f2f2f;--inpl:rgba(217,217,227,.15);--sendbg:#fff;--sendfg:#0d0d0d;--code:#0d0d0d;--shadow:none}}
@@ -15,13 +15,15 @@ body{font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,Cantar
 #side{width:260px;background:var(--panel);display:flex;flex-direction:column;min-width:0;flex:none}
 #main{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
 header{display:flex;align-items:center;gap:4px;padding:8px 10px;background:transparent;min-height:52px}
-#main header{padding:8px 16px}
+#main header{padding:8px 16px;align-items:flex-start;flex:none}
+#main header{position:relative;z-index:5}
+#ctg{position:absolute;max-width:min(560px,calc(100vw - 120px));background:var(--bg);padding:0 6px 3px 0;border-radius:0 0 8px 0}   /* tags overlay the messages: the header keeps its height, the first line sits where the tag line always did */
 header h1{font-size:16px;font-weight:600;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
 #side header h1{font-size:15px}
 header .sub{font-size:12px;font-weight:400;color:var(--mut)}
 .tags{margin-top:3px;font-size:12px;font-weight:400;color:var(--mut);white-space:normal;line-height:1.4}
 .tags .tag{cursor:pointer}.tags .tag:hover{text-decoration:underline}
-.tags{display:flex;align-items:flex-start}.tagtx{min-width:0;overflow-wrap:anywhere}.tagic{display:inline-flex;margin:1px 5px 0 0;flex:none;cursor:pointer;opacity:.7}.tagic:hover{opacity:1}.tagic svg{width:13px;height:13px}
+.tags{display:flex;align-items:flex-start}.tagtx{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.tagic{display:inline-flex;margin:1px 5px 0 0;flex:none;cursor:pointer;opacity:.7}.tagic:hover{opacity:1}.tagic svg{width:13px;height:13px}
 .tagin{resize:none;overflow:hidden;flex:1;min-width:0;font:inherit;line-height:1.4;color:var(--txt);background:transparent;border:0;border-bottom:1px solid var(--line);outline:0;padding:0;max-width:340px}
 .tagin:focus{border-color:var(--accent,var(--inpl))}
 .rtags{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -168,7 +170,7 @@ function ago(e){const d=Date.now()/1000-e;if(d<60)return"now";if(d<3600)return M
    /s field [dir] sort (legacy /s/field/dir), and /fts words (full text over the running conversations, via claude-history), /resume [words] (archived only) and /+resume [words] (running and archived); /resume anywhere in the query selects the archive, order does not matter.
    This list has the panel's title/status/tokens/msgs/age/path/account types; pid, host, tmux-* and hypr-* are not part of
    the web API, so filters on them match nothing. /ft /at /rt /g are parsed and inert here, as in the panel. */
-const TYPES=["title","status","tokens","msgs","age","path","account","fts"];   // "fts" is a filter, never a /s key
+const TYPES=["title","status","tokens","msgs","age","path","account","tags","fts"];   // "fts" is a filter, never a /s key
 const SCHEMA=window.DSL?DSL.makeSchema(TYPES,[],[]):null;
 const FTS_RE=/(^|\s)(!?)\/(?:fts(?:\/([a-z,-]+))?|(\+?resume))(?=\s|$)((?:\s+(?:"[^"]*"|(?!\/)\S+))*)/g;   // same token as the panel's: /fts [words], /resume [words], /+resume [words]; words run to the next /verb
 const FTSH={};   // lower-case term -> {session_id: score} once fetched, null while pending
@@ -272,8 +274,8 @@ function markExited(id){EXITED[id]=Date.now()/1000;try{localStorage.setItem("exi
 async function loadList(){try{const all=await api("/conversations"),open=cur&&all.find(c=>c.id===cur.id);
  const gone=open&&open.exited_at&&cur.live&&wasExited(open);   // the open chat was live and has just been closed elsewhere
  if(open&&open.live)cur.live=open.live;
- if(open&&JSON.stringify(open.tags||[])!==JSON.stringify(cur.tags||[])){cur.tags=open.tags||[];renderTags()}
- convs=all.sort((a,b)=>b.mtime-a.mtime);if(gone){toast("Session exited");$("back").onclick()}renderList();$("hs").textContent=countText()}catch(e){}}
+ if(open&&(open.tags_text||"")!==(cur.tags_text||"")){cur.tags=open.tags||[];cur.tags_text=open.tags_text||"";renderTags()}
+ convs=all.sort((a,b)=>b.mtime-a.mtime);if(gone){toast("Session exited");$("back").onclick()}renderList();$("hs").textContent=countText()}catch(e){if(e.message!="auth"&&!convs.length)setTimeout(loadList,3000)}}
 // one-line headline of a tool call / result: the first meaningful line, fences and the arrow stripped
 function headline(t){const ls=String(t||"").split("\n");let head="";
  for(let l of ls){const raw=l.trim();if(!raw)continue;
@@ -352,16 +354,16 @@ function focusInp(){const i=$("inp");if(!i||i.disabled||!document.body.classList
  if(document.querySelector("dialog[open]"))return;const a=document.activeElement;if(a&&a!==i&&a!==document.body&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return;i.focus({preventScroll:true})}
 addEventListener("focus",()=>setTimeout(focusInp,0));document.addEventListener("visibilitychange",()=>{if(!document.hidden)setTimeout(focusInp,0)});
 const TAGSVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
-function renderTags(){const el=$("ctg");if(!el)return;el.innerHTML="";if(!cur)return;
+function setTabTitle(){const t=cur&&(cur.tags||[]).join(", ");document.title=t?"Chat - "+t:"Chat"}
+function renderTags(){setTabTitle();const el=$("ctg");if(!el)return;el.innerHTML="";if(!cur)return;
  const a=document.createElement("span");a.className="tagic";a.innerHTML=TAGSVG;a.title="Edit tags";a.onclick=editTags;el.appendChild(a);
- const w=document.createElement("span");w.className="tagtx";el.appendChild(w);
- for(const [i,t] of (cur.tags||[]).entries()){const s=document.createElement("span");s.className="tag";s.textContent=t;s.title="Click to edit tags";s.onclick=editTags;w.appendChild(s);if(i<cur.tags.length-1)w.appendChild(document.createTextNode(", "))}}
-function editTags(){if(!cur||$("ctg").querySelector("input"))return;const el=$("ctg"),id=cur.id;el.innerHTML="";const ic=document.createElement("span");ic.className="tagic";ic.innerHTML=TAGSVG;el.appendChild(ic);
- const i=document.createElement("textarea");i.rows=1;i.className="tagin";i.value=(cur.tags||[]).join(", ");i.placeholder="tags, comma separated";el.appendChild(i);i.focus();i.select();
+ const w=document.createElement("span");w.className="tag tagtx";w.textContent=cur.tags_text||"";w.title="Click to edit tags";w.onclick=editTags;el.appendChild(w)}
+function editTags(){if(!cur||$("ctg").querySelector("textarea"))return;const el=$("ctg"),id=cur.id;el.innerHTML="";const ic=document.createElement("span");ic.className="tagic";ic.innerHTML=TAGSVG;el.appendChild(ic);
+ const i=document.createElement("textarea");i.rows=1;i.className="tagin";i.value=cur.tags_text||"";i.placeholder="tags, comma separated";el.appendChild(i);const fit=()=>{i.style.height="auto";i.style.height=i.scrollHeight+"px"};i.oninput=fit;i.focus();i.select();fit();
  let done=false;
  const finish=async save=>{if(done)return;done=true;
-  if(save&&cur&&cur.id==id){try{const r=await api(`/conversations/${id}/tags`,{method:"POST",body:JSON.stringify({tags:i.value.split(/[,\n]/)})});
-   const row=convs.find(x=>x.id==id);if(row)row.tags=r.tags;cur.tags=r.tags;renderList()}catch(e){toast("Could not save tags")}}
+  if(save&&cur&&cur.id==id){try{const r=await api(`/conversations/${id}/tags`,{method:"POST",body:JSON.stringify({text:i.value})});
+   const row=convs.find(x=>x.id==id);if(row){row.tags=r.tags;row.tags_text=r.tags_text}cur.tags=r.tags;cur.tags_text=r.tags_text;renderList()}catch(e){toast("Could not save tags")}}
   renderTags()};
  i.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();finish(true)}else if(e.key==="Escape")finish(false)};
  i.onblur=()=>finish(true)}
@@ -533,7 +535,7 @@ async function exitChat(){xpClose();const b=$("bExit");if(!cur||b.disabled)retur
 $("xpGo").onclick=exitChat;
 // Ctrl+Alt+W: exit the open session at once (the ⏻ button and its Exit confirmation in one go)
 addEventListener("keydown",e=>{if(e.ctrlKey&&e.altKey&&!e.shiftKey&&!e.metaKey&&e.code==="KeyW"){e.preventDefault();if(!e.repeat&&$("bExit").style.display!=="none")exitChat()}});
-$("back").onclick=()=>{try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}$("bExit").style.display="none";document.body.classList.remove("chat");polling++;cur=null;renderList()};
+$("back").onclick=()=>{try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}$("bExit").style.display="none";document.body.classList.remove("chat");polling++;cur=null;setTabTitle();renderList()};
 function fmtReset(s){if(!s)return"";const d=(new Date(s)-Date.now())/60000;if(d<=0)return"resets now";return d<120?"resets in "+Math.round(d)+" min":d<2880?"resets in "+Math.round(d/60)+" h":"resets in "+Math.round(d/1440)+" d"}
 const cls=p=>p>=90?"x":p>=70?"w":"";
 const rel=s=>{if(!s)return"";const m=Math.round((new Date(s)-Date.now())/60000);if(m<=0)return"now";if(m<60)return m+"m";if(m<1440)return Math.floor(m/60)+"h "+m%60+"m";return Math.floor(m/1440)+"d "+Math.floor(m%1440/60)+"h"};
@@ -573,7 +575,7 @@ $("nGo").onclick=()=>{const t=$("nTxt").value.trim(),acc=(document.querySelector
 async function spawnChat(t,acc){
  // instant: close the dialog and show the new chat at once; the daemon boots the session in the background
  if(dNew.open)dNew.close();$("nTxt").value="";
- cur=null;polling++;document.body.classList.add("chat");$("bExit").style.display="none";
+ cur=null;setTabTitle();polling++;document.body.classList.add("chat");$("bExit").style.display="none";
  $("ct").firstChild.textContent=t?t.slice(0,60):"New chat";$("cs").textContent="starting…";
  $("msgs").innerHTML="";$("ask").style.display="none";$("typing").textContent="";$("inp").disabled=true;$("send").disabled=true;
  if(t){const p=document.createElement("div");p.id="pend";p.className="b me";p.textContent=t;$("msgs").appendChild(p)}

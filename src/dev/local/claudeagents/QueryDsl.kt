@@ -97,7 +97,7 @@ class SuggestionRowAdapter(private val context: Context, private val data: List<
  */
 object QueryDsl {
 
-    enum class Field(val fieldName: String) { TITLE("title"), STATUS("status"), TOKENS("tokens"), MSGS("msgs"), AGE("age"), PATH("path"), ACCOUNT("account") }
+    enum class Field(val fieldName: String) { TITLE("title"), STATUS("status"), TOKENS("tokens"), MSGS("msgs"), AGE("age"), PATH("path"), ACCOUNT("account"), TAGS("tags") }
 
     /** `/fts` hits fetched from the relay: lower-case term -> session ids (absent = not fetched yet). */
     val ftsHits = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
@@ -272,7 +272,8 @@ object QueryDsl {
         FieldInfo(Field.MSGS, "message count"),
         FieldInfo(Field.AGE, "time since last activity"),
         FieldInfo(Field.PATH, "working directory"),
-        FieldInfo(Field.ACCOUNT, "which of the 3 accounts (1/2/3)")
+        FieldInfo(Field.ACCOUNT, "which of the 3 accounts (1/2/3)"),
+        FieldInfo(Field.TAGS, "your tags (searchable only, never shown): //tags word")
     )
 
     private val VERB_ALIASES = mapOf(
@@ -372,6 +373,7 @@ object QueryDsl {
         Field.STATUS -> if (row.isLive) (row.liveStatus ?: "live") else "archive"
         Field.MSGS -> row.msgs?.toString() ?: ""
         Field.PATH -> (row.cwd ?: "").replace(Regex("^/home/[^/]+(?=/|$)"), "~")
+        Field.TAGS -> row.tags ?: ""
     }
 
     // Plain integers/timestamps compare numerically, not lexicographically
@@ -388,6 +390,7 @@ object QueryDsl {
         Field.STATUS -> compareBy { if (it.isLive) (it.liveStatus ?: "live") else "archive" }
         Field.MSGS -> compareBy { it.msgs ?: -1 }
         Field.PATH -> compareBy { (it.cwd ?: "").lowercase() }
+        Field.TAGS -> compareBy { (it.tags ?: "").lowercase() }
     }
 
     /** Substring containment; with [exact] (a terminated "quoted" term) the value must stand alone - no

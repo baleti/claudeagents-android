@@ -13,7 +13,9 @@ data class ConversationRow(
     val liveStatus: String? = null,
     // from the daemon's claude-fts-index meta (null if unindexed)
     val msgs: Int? = null,
-    val cwd: String? = null
+    val cwd: String? = null,
+    // the user's tags, comma separated (null/empty = none); only searchable (//tags word), never shown by default
+    val tags: String? = null
 ) {
     val isLive: Boolean get() = livePane != null
 }

@@ -276,7 +276,8 @@ class RelayClient(context: Context) {
                         livePane = live?.optString("pane"),
                         liveStatus = if (live == null || live.isNull("status")) null else live.optString("status"),
                         msgs = if (c.isNull("msgs")) null else c.optInt("msgs"),
-                        cwd = if (c.isNull("cwd")) null else c.optString("cwd")
+                        cwd = if (c.isNull("cwd")) null else c.optString("cwd"),
+                        tags = c.optJSONArray("tags")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }
                     )
                 )
             }
