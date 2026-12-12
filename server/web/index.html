@@ -19,10 +19,10 @@ header{display:flex;align-items:center;gap:4px;padding:8px 10px;background:trans
 header h1{font-size:16px;font-weight:600;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
 #side header h1{font-size:15px}
 header .sub{font-size:12px;font-weight:400;color:var(--mut)}
-.tags{margin-top:1px;font-size:12px;font-weight:400;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tags{margin-top:3px;font-size:12px;font-weight:400;color:var(--mut);white-space:normal;line-height:1.4}
 .tags .tag{cursor:pointer}.tags .tag:hover{text-decoration:underline}
-.tags{display:flex;align-items:center}.tagic{display:inline-flex;margin-right:5px;flex:none;cursor:pointer;opacity:.7}.tagic:hover{opacity:1}.tagic svg{width:13px;height:13px}
-.tagin{font:inherit;color:var(--txt);background:transparent;border:0;border-bottom:1px solid var(--line);outline:0;padding:0;width:100%;max-width:340px}
+.tags{display:flex;align-items:flex-start}.tagtx{min-width:0;overflow-wrap:anywhere}.tagic{display:inline-flex;margin:1px 5px 0 0;flex:none;cursor:pointer;opacity:.7}.tagic:hover{opacity:1}.tagic svg{width:13px;height:13px}
+.tagin{resize:none;overflow:hidden;flex:1;min-width:0;font:inherit;line-height:1.4;color:var(--txt);background:transparent;border:0;border-bottom:1px solid var(--line);outline:0;padding:0;max-width:340px}
 .tagin:focus{border-color:var(--accent,var(--inpl))}
 .rtags{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:8px 10px;border-radius:10px}
@@ -222,7 +222,7 @@ function invertBase(q){
 function baseQueryView(){
  const ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center";
  ov.innerHTML='<div style="background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:14px;padding:18px;width:min(520px,92vw);box-shadow:0 10px 30px rgba(0,0,0,.35)"><div style="font-weight:600;margin-bottom:4px">Base query</div><div style="font-size:13px;color:var(--mut);margin-bottom:10px">'+(QDEFAULT?"Runs in front of every query. Change it with /bq &lt;query&gt; + Enter.":"(none set) Type /bq &lt;query&gt; and Enter to set one.")+'</div><input id="bqi" readonly style="width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--inpl);background:var(--inp);color:var(--txt)"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="bqk" style="font:inherit;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--txt);cursor:pointer">Copy</button><button id="bqc" style="font:inherit;padding:6px 14px;border-radius:8px;border:0;background:var(--sendbg);color:var(--sendfg);cursor:pointer">Close</button></div></div>';
- document.body.appendChild(ov);const i=ov.querySelector("#bqi");i.value=QDEFAULT;i.focus();i.select();
+ document.body.appendChild(ov);const i=ov.querySelector("#bqi");i.value=QDEFAULT;const fit=()=>{i.style.height="auto";i.style.height=i.scrollHeight+"px"};i.oninput=fit;i.focus();i.select();fit();
  const close=()=>{ov.remove();$("search").focus()};
  ov.querySelector("#bqc").onclick=close;ov.onclick=e=>{if(e.target===ov)close()};
  ov.querySelector("#bqk").onclick=()=>{i.select();try{navigator.clipboard.writeText(QDEFAULT)}catch(e){document.execCommand("copy")}};
@@ -354,15 +354,16 @@ addEventListener("focus",()=>setTimeout(focusInp,0));document.addEventListener("
 const TAGSVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
 function renderTags(){const el=$("ctg");if(!el)return;el.innerHTML="";if(!cur)return;
  const a=document.createElement("span");a.className="tagic";a.innerHTML=TAGSVG;a.title="Edit tags";a.onclick=editTags;el.appendChild(a);
- for(const [i,t] of (cur.tags||[]).entries()){const s=document.createElement("span");s.className="tag";s.textContent=t+(i<cur.tags.length-1?", ":"");s.title="Click to edit tags";s.onclick=editTags;el.appendChild(s)}}
+ const w=document.createElement("span");w.className="tagtx";el.appendChild(w);
+ for(const [i,t] of (cur.tags||[]).entries()){const s=document.createElement("span");s.className="tag";s.textContent=t;s.title="Click to edit tags";s.onclick=editTags;w.appendChild(s);if(i<cur.tags.length-1)w.appendChild(document.createTextNode(", "))}}
 function editTags(){if(!cur||$("ctg").querySelector("input"))return;const el=$("ctg"),id=cur.id;el.innerHTML="";const ic=document.createElement("span");ic.className="tagic";ic.innerHTML=TAGSVG;el.appendChild(ic);
- const i=document.createElement("input");i.className="tagin";i.value=(cur.tags||[]).join(", ");i.placeholder="tags, comma separated";el.appendChild(i);i.focus();i.select();
+ const i=document.createElement("textarea");i.rows=1;i.className="tagin";i.value=(cur.tags||[]).join(", ");i.placeholder="tags, comma separated";el.appendChild(i);i.focus();i.select();
  let done=false;
  const finish=async save=>{if(done)return;done=true;
-  if(save&&cur&&cur.id==id){try{const r=await api(`/conversations/${id}/tags`,{method:"POST",body:JSON.stringify({tags:i.value.split(",")})});
+  if(save&&cur&&cur.id==id){try{const r=await api(`/conversations/${id}/tags`,{method:"POST",body:JSON.stringify({tags:i.value.split(/[,\n]/)})});
    const row=convs.find(x=>x.id==id);if(row)row.tags=r.tags;cur.tags=r.tags;renderList()}catch(e){toast("Could not save tags")}}
   renderTags()};
- i.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter"){e.preventDefault();finish(true)}else if(e.key==="Escape")finish(false)};
+ i.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();finish(true)}else if(e.key==="Escape")finish(false)};
  i.onblur=()=>finish(true)}
 async function open(c){
  pics.forEach(p=>URL.revokeObjectURL(p.url));pics=[];renderPics(); lastDay="";cur=c;try{history.replaceState(null,"","#/chat/"+c.id)}catch(e){}$("bExit").style.display="";last=0;polling++;document.body.classList.add("chat");
